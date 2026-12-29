@@ -3,8 +3,10 @@
 Every ```python block of README.md and docs is parsed and each of its imports is
 run; nothing else of an example runs, because the examples talk to a device. A
 link inside the repository must lead to a file, and to a heading of it when it
-names one. Links to other sites are not followed. Only one form of link is used,
-``[text](target)``: a title or a reference would not be checked, so they fail.
+names one. Links to other sites are not followed. The pages use one form of link,
+``[text](target)``, and one form of code block, whose fences stand alone at the
+start of a line, the first with its language. Any other form is reported, because
+it would not be read here.
 """
 
 from __future__ import annotations
@@ -26,12 +28,13 @@ FILES = [
     ROOT / "SECURITY.md",
     *sorted((ROOT / "docs").rglob("*.md")),
 ]
-# A block of code: what stands before its fence (in a list or a quotation), its
-# language and its text.
-BLOCK = re.compile(r"^([ >]*)```(\w*)\n(.*?)^\1```", re.MULTILINE | re.DOTALL)
+# A block of code: its language and its text.
+BLOCK = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+# What is left of a fence that is not of that form.
+FENCE = re.compile(r"^.*(?:```|~~~).*$", re.MULTILINE)
 LINK = re.compile(r"\]\(([^)]*)\)")
 # ``[text][name]`` and ``[name]: target``.
-REFERENCE = re.compile(r"\]\[|^[ >]*\[[^\]]+\]:", re.MULTILINE)
+REFERENCE = re.compile(r"\]\[|^\W*\[[^\]]+\]:", re.MULTILINE)
 SPAN = re.compile(r"`[^`\n]+`")
 
 
@@ -46,9 +49,12 @@ def heading_ids(text: str) -> set[str]:
 
 
 def broken_links(path: Path) -> list[str]:
-    """Return the links of the page at `path` into the repository with no target."""
-    text = SPAN.sub("`code`", BLOCK.sub("", path.read_text(encoding="utf-8")))
-    broken = [match.group() for match in REFERENCE.finditer(text)]
+    """Return the links of the page at `path` into the repository with no target,
+    and each link and fence of another form than the pages use."""
+    text = BLOCK.sub("", path.read_text(encoding="utf-8"))
+    broken = FENCE.findall(text)
+    text = SPAN.sub("`code`", text)
+    broken += [match.group() for match in REFERENCE.finditer(text)]
     for link in LINK.findall(text):
         if re.fullmatch(r"https://\S+", link):
             continue
@@ -65,12 +71,10 @@ def example_imports(text: str) -> list[tuple[str, str]]:
     """Return (module, name) of each import in the examples of `text`; the name of
     a module that is imported as a whole is empty."""
     found = []
-    for lead, language, body in BLOCK.findall(text):
+    for language, body in BLOCK.findall(text):
         if language != "python":
             continue
-        # Without what stands before the block; an empty line may lack its spaces.
-        lines = [line[len(lead) :] for line in body.splitlines()]
-        for node in ast.walk(ast.parse("\n".join(lines))):
+        for node in ast.walk(ast.parse(body)):
             if isinstance(node, ast.Import):
                 found += [(alias.name, "") for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -102,7 +106,7 @@ def test_a_broken_link_is_found(tmp_path: Path) -> None:
         "[1][page]",
         "[page]: page.md",
         "> [page]: page.md",
-        "   [page]: page.md",
+        "- [page]: page.md",
         "[1](<page.md>)",
     ],
 )
@@ -122,14 +126,26 @@ def test_the_examples_import_what_exists() -> None:
         assert not name or hasattr(loaded, name), (module, name)
 
 
-@pytest.mark.parametrize("lead", ["", "   ", "> "])
-def test_code_in_a_list_or_a_quotation_is_code(tmp_path: Path, lead: str) -> None:
-    code = ["```python", "from stateset import cli", "", 'a["b"]["c"]', "```"]
-    text = "\n".join(f"{lead}{line}" for line in ["Text:", *code]) + "\n"
+def test_code_is_not_read_as_links(tmp_path: Path) -> None:
+    text = (
+        "```sh\nstateset --help\n```\n\n[1](gone.md)\n\n"
+        '```python\nfrom stateset import cli\n\na["b"]["c"]\n```\n'
+    )
     page = tmp_path / "page.md"
     page.write_text(text, encoding="utf-8")
-    assert broken_links(page) == []
+    assert broken_links(page) == ["gone.md"]
     assert example_imports(text) == [("stateset", "cli")]
+
+
+@pytest.mark.parametrize(
+    "first",
+    ["``` sh", "```sh ", "```shell-session", "```", "  ```sh", "- ```sh", "> ```sh"],
+)
+def test_a_fence_of_another_form_is_refused(tmp_path: Path, first: str) -> None:
+    page = tmp_path / "page.md"
+    for block in (f"{first}\ncode\n```\n", f"{first.replace('`', '~')}\ncode\n~~~\n"):
+        page.write_text(f"{block}\n[1](gone.md)\n", encoding="utf-8")
+        assert first.replace("`", block.strip()[-1]) in broken_links(page)
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:
