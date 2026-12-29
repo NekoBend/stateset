@@ -29,6 +29,8 @@ uv sync
 UIPROBE_TEST_REQUIRE_OFFLINE=1 unshare -rn uv run --offline pytest
 ```
 
+`tests/test_docs.py` checks the links and the examples of the documentation. It reads simple Markdown only and fails on anything else: links as `[text](target)`, single backticks, and blocks of code whose fences stand at the start of a line, with `sh`, `console` or `python`.
+
 ## The dependencies
 
 `pyproject.toml` names one full commit each of [uiprobe](https://github.com/NekoBend/uiprobe), [adbwire](https://github.com/NekoBend/adbwire) and [adbguest](https://github.com/NekoBend/adbguest). The commit of adbwire must be the one that uiprobe names, or `uv lock` fails: one package cannot come from two commits. Run `uv sync` after switching to a branch that uses other commits.

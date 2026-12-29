@@ -4,9 +4,9 @@ Every ```python block of README.md and docs is parsed and each of its imports is
 run; nothing else of an example runs, because the examples talk to a device. A
 link inside the repository must lead to a file, and to a heading of it when it
 names one. Links to other sites are not followed. The pages use one form of link,
-``[text](target)``, and one form of code block, whose fences stand alone at the
-start of a line, the first with its language. Any other form is reported, because
-it would not be read here.
+``[text](target)``, one form of code block, whose fences stand alone at the start
+of a line, the first with a language of `LANGUAGES`, and single backticks. Any
+other form is reported, because it would not be read here.
 """
 
 from __future__ import annotations
@@ -28,21 +28,42 @@ FILES = [
     ROOT / "SECURITY.md",
     *sorted((ROOT / "docs").rglob("*.md")),
 ]
-# A block of code: its language and its text.
-BLOCK = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
-# What is left of a fence that is not of that form.
-FENCE = re.compile(r"^.*(?:```|~~~).*$", re.MULTILINE)
+LANGUAGES = ("console", "python", "sh")
 LINK = re.compile(r"\]\(([^)]*)\)")
-# ``[text][name]`` and ``[name]: target``.
-REFERENCE = re.compile(r"\]\[|^\W*\[[^\]]+\]:", re.MULTILINE)
+# ``[text][name]`` and ``[name]: target``, wherever it stands in a line.
+REFERENCE = re.compile(r"\]\[|\[[^\]]+\]:")
 SPAN = re.compile(r"`[^`\n]+`")
+
+
+def split_page(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
+    """Return the prose of `text`, its blocks of code as (language, text), and
+    each line with a fence or a pair of backticks of another form.
+
+    A fence of another form neither opens nor closes a block here.
+    """
+    prose: list[str] = []
+    blocks: list[tuple[str, str]] = []
+    other: list[str] = []
+    language, body = "", []
+    for line in text.splitlines():
+        if language and line == "```":
+            blocks.append((language, "\n".join(body)))
+            language = ""
+        elif not language and line in {f"```{name}" for name in LANGUAGES}:
+            language, body = line.removeprefix("```"), []
+        else:
+            if "```" in line or "~~~" in line or (not language and "``" in line):
+                other.append(line)
+            (body if language else prose).append(line)
+    if language:
+        other.append(f"```{language}")
+    return "\n".join(prose), blocks, other
 
 
 def heading_ids(text: str) -> set[str]:
     """Return the names by which GitHub links to the headings of `text`."""
-    text = BLOCK.sub("", text)
     found = set()
-    for title in re.findall(r"^#+ (.+)$", text, flags=re.MULTILINE):
+    for title in re.findall(r"^#+ (.+)$", split_page(text)[0], re.MULTILINE):
         kept = re.sub(r"[^\w\- ]", "", title.lower())
         found.add(kept.replace(" ", "-"))
     return found
@@ -51,8 +72,7 @@ def heading_ids(text: str) -> set[str]:
 def broken_links(path: Path) -> list[str]:
     """Return the links of the page at `path` into the repository with no target,
     and each link and fence of another form than the pages use."""
-    text = BLOCK.sub("", path.read_text(encoding="utf-8"))
-    broken = FENCE.findall(text)
+    text, _, broken = split_page(path.read_text(encoding="utf-8"))
     text = SPAN.sub("`code`", text)
     broken += [match.group() for match in REFERENCE.finditer(text)]
     for link in LINK.findall(text):
@@ -71,7 +91,7 @@ def example_imports(text: str) -> list[tuple[str, str]]:
     """Return (module, name) of each import in the examples of `text`; the name of
     a module that is imported as a whole is empty."""
     found = []
-    for language, body in BLOCK.findall(text):
+    for language, body in split_page(text)[1]:
         if language != "python":
             continue
         for node in ast.walk(ast.parse(body)):
@@ -106,7 +126,7 @@ def test_a_broken_link_is_found(tmp_path: Path) -> None:
         "[1][page]",
         "[page]: page.md",
         "> [page]: page.md",
-        "- [page]: page.md",
+        "1. [page]: page.md",
         "[1](<page.md>)",
     ],
 )
@@ -138,14 +158,31 @@ def test_code_is_not_read_as_links(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "first",
-    ["``` sh", "```sh ", "```shell-session", "```", "  ```sh", "- ```sh", "> ```sh"],
+    "fence",
+    ["``` sh", "```sh ", "```py", "```Python", "```", "  ```sh", "- ```sh", "~~~sh"],
 )
-def test_a_fence_of_another_form_is_refused(tmp_path: Path, first: str) -> None:
+def test_a_first_fence_of_another_form_is_refused(tmp_path: Path, fence: str) -> None:
     page = tmp_path / "page.md"
-    for block in (f"{first}\ncode\n```\n", f"{first.replace('`', '~')}\ncode\n~~~\n"):
-        page.write_text(f"{block}\n[1](gone.md)\n", encoding="utf-8")
-        assert first.replace("`", block.strip()[-1]) in broken_links(page)
+    page.write_text(f"{fence}\ncode\n```\n\n[1](gone.md)\n", encoding="utf-8")
+    assert {fence, "gone.md"} <= set(broken_links(page))
+
+
+@pytest.mark.parametrize("fence", ["``` ", " ```", "````", "~~~", None])
+def test_a_last_fence_of_another_form_is_refused(
+    tmp_path: Path, fence: str | None
+) -> None:
+    # What follows is taken for code, so the fence itself has to be reported.
+    page = tmp_path / "page.md"
+    end = "" if fence is None else f"{fence}\n"
+    page.write_text(f"```sh\ncode\n{end}\n[1](gone.md)\n", encoding="utf-8")
+    assert (fence or "```sh") in broken_links(page)
+
+
+def test_code_between_double_backticks_is_refused(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    line = "Use ``a`` in [1](page.md) with ``b``."
+    page.write_text(f"{line}\n", encoding="utf-8")
+    assert line in broken_links(page)
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:
