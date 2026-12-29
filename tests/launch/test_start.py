@@ -562,5 +562,6 @@ def test_a_component_declared_in_full_is_started_in_its_short_form(fake_adb):
     phone, device = _start_of_a_declared(fake_adb, f"{SHOP}/{SHOP}.Main")
     assert device.launcher_activity(SHOP) == f"{SHOP}/.Main"  # short, as read
     device.launch(SHOP)
+    assert sent(fake_adb) == [RESOLVE, RESOLVE, START]
     assert phone.screen.name == "declared"
     assert fake_adb.unexpected == []

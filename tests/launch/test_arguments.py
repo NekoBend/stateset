@@ -41,8 +41,7 @@ class _OddText(str):
 
 def test_a_restart_starts_the_launcher_read_after_the_stop(device, android, fake_adb):
     # The launcher changes from .Main to .Detail while the app stops: the
-    # start names .Detail, as monkey on main picked the launcher after the
-    # stop.
+    # start names .Detail, not the launcher from before the stop.
     reads: list[str] = []
 
     def launcher(command: str):

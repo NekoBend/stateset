@@ -5,13 +5,12 @@ A shell request whose command starts with an entry of the fixed floor of
 prefix that a class of the device declares in `_CHANGING_PREFIXES`, counts as
 changing even when the caller marks it read-only. The app mixin declares
 ``am `` and ``monkey ``, the vibrate mixin the start of its script, only in
-their class bodies, and every
-request that a mixin sends unmarked starts with what that mixin declares, so a
-new command that a mixin forgets to declare fails here. The clipboard helper
-sends through `_call`, where it says itself that each request changes the
-device. A prefix that another class of the device declares counts too,
-whatever its other bases and the instance do, and a malformed declaration
-fails.
+their class bodies, and every request that a mixin sends unmarked starts with
+what that mixin declares, so a new command that a mixin forgets to declare fails
+here. The clipboard helper sends through `_call`, where it says itself that each
+request changes the device. A prefix that another class of the device declares
+counts too, whatever its other bases and the instance do, and a malformed
+declaration fails.
 """
 
 from __future__ import annotations

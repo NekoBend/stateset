@@ -24,9 +24,9 @@ It has been checked mostly on Android emulators, and in a few supervised runs on
 
 ## Safety
 
-- **Both commands change the device.** `launch --restart` can lose what the app had not saved. `launch` sends the stop and the start once each and `vibrate` its one request once; none is sent again.
+- **Both commands change the device.** `launch --restart` stops the app first, which can lose what the app had not saved. `launch` sends the start at most once and, only with `--restart`, the stop at most once; `vibrate` sends its one request at most once. None of them is sent again.
 - Use an emulator, or a test device with test accounts. Do not run stateset on a phone that holds your own accounts, payment methods or messages.
-- stateset uses the device given with `-s`, else the one named in `ANDROID_SERIAL`, else the only ready device. Run `uiprobe devices` first.
+- stateset uses the device given with `-s`, else the one named in `ANDROID_SERIAL`, else the only ready device. List them first with `uiprobe devices` ([how to get that command](#installation)) or `adb devices`.
 
 More in [docs/safety.md](docs/safety.md).
 
@@ -42,21 +42,21 @@ CI tests stateset on Linux and Windows with Python 3.12, 3.13 and 3.14. The test
 
 ## Installation
 
-To install the command in an environment of its own:
+Older versions of uiprobe contained stateset. When an environment holds such a uiprobe, uninstall it before you install stateset there (`pip uninstall uiprobe`, or `uv tool uninstall uiprobe`): two copies of one package in one environment write over each other's files.
 
-```sh
-uv tool install git+https://github.com/NekoBend/stateset.git
-```
-
-or, to use it from Python too:
+In a virtual environment, with the commands `stateset` and `uiprobe` and the Python packages:
 
 ```sh
 pip install git+https://github.com/NekoBend/stateset.git
 ```
 
-Older versions of uiprobe contained stateset. Uninstall such a uiprobe first (`pip uninstall uiprobe`): two copies of one package in one environment write over each other's files. [Upgrading from an older version](https://github.com/NekoBend/uiprobe#upgrading-from-an-older-version) of uiprobe has the details, and how to repair a mixed environment.
+or only the command `stateset`, in an environment of its own:
 
-`pip install` puts the command `uiprobe` into the environment as well. `uv tool install` offers only `stateset`.
+```sh
+uv tool install git+https://github.com/NekoBend/stateset.git
+```
+
+`uv tool install` does not offer the command `uiprobe`; [install uiprobe](https://github.com/NekoBend/uiprobe#installation) in the same way when you want it too.
 
 ## Python
 

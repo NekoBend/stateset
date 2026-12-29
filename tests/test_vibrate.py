@@ -1,4 +1,4 @@
-"""Tests for `Device.vibrate` and ``uiprobe vibrate``: one request per vibration.
+"""Tests for `Device.vibrate` and ``stateset vibrate``: one request per vibration.
 
 The device reads its API level and chooses the form in the same shell request,
 so every test checks the whole ordered command log the fake server received.

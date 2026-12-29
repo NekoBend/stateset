@@ -18,7 +18,9 @@ stateset was part of [uiprobe](https://github.com/NekoBend/uiprobe) before it ha
 
 ## The tests
 
-The tests need no device and no adb. They use a fake adb server on a loopback port, and a guard makes any test that tries to reach another address or start another program fail. `tests/fake_device.py` is a fake Android device on that server. The guard has one exception, the fixture `local_sh`: while a test holds it, it may run `/bin/sh -c SCRIPT` for exactly the script that it registered. `tests/test_vibrate.py` runs the vibrate script with it, on stand-ins for `getprop` and `cmd`. The tests that need a shell script are skipped on Windows.
+The tests need no device and no adb. They use a fake adb server on a loopback port, and a guard makes any test that tries to reach another address or start another program fail. `tests/fake_device.py` is a fake Android device on that server. It lets a test start two kinds of program: a file in the test's own temporary folder with the single argument `start-server`, as a stand-in for adb, and, while the test holds the fixture `local_sh`, `/bin/sh -c SCRIPT` for exactly the script that it registered. `tests/test_vibrate.py` runs the vibrate script that way, on stand-ins for `getprop` and `cmd`. The tests that need a shell script are skipped on Windows.
+
+The guard works inside each test only, not while the test files are loaded, and it is no sandbox: it catches mistakes, not code that wants to get around it.
 
 For a stronger guarantee on Linux, run the tests inside a network namespace that has no route out. With `UIPROBE_TEST_REQUIRE_OFFLINE=1` the session refuses to start when the process still has one:
 
@@ -56,6 +58,8 @@ stateset imports only the standard library, adbwire, adbguest and a few modules 
 
 uidrive and uicrawl use names of stateset that are not public. `tests/test_promised_names.py` lists the names that they use: look there before you change or remove one that nothing here uses.
 
-A request that changes the device goes out only while the device is proven, and a request sent through `_shell` or `_shell_text` counts as one unless it is marked as a read. stateset marks none. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey ` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
+A `Device` can be pinned (`pin=True`): it then remembers the identity of the device, and a request that changes the device goes out only while that device is proven, which means that nothing has happened since its identity was last read that could put another device in its place. A `Device` is not pinned unless you ask for it, and the command line never pins: each request then goes to whatever device has the serial at that moment ([what that means for a launch](safety.md#what-is-sent)).
+
+For the pin, a request sent through `_shell` or `_shell_text` counts as one that changes the device unless it is marked as a read. stateset marks none. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey ` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
 
 stateset opens no file and no socket and starts no process. `tests/test_offline_guard.py` checks the source for that; it is a review aid, not a defense against deliberate evasion.

@@ -1,0 +1,2 @@
+# What a device printed, byte for byte.
+tests/data/launch/*.txt -text

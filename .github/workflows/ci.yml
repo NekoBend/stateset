@@ -75,6 +75,7 @@ jobs:
           import importlib.resources
           import subprocess
           import sys
+          import tomllib
 
           modules = (
               "stateset",
@@ -92,8 +93,10 @@ jobs:
               importlib.import_module(name)
           assert importlib.resources.files("stateset").joinpath("py.typed").is_file()
           dist = importlib.metadata.distribution("stateset")
-          names = sorted(line.partition(" ")[0] for line in dist.requires or [])
-          assert names == ["adbguest", "adbwire", "uiprobe"], dist.requires
+          with open(sys.argv[2], "rb") as project:
+              expected = tomllib.load(project)["project"]["dependencies"]
+          assert len(expected) == 3, expected
+          assert sorted(dist.requires or []) == sorted(expected), dist.requires
           scripts = [(e.group, e.name, e.value) for e in dist.entry_points]
           assert scripts == [("console_scripts", "stateset", "stateset.cli:main")]
           # No other distribution here may hold a package named stateset.
@@ -104,4 +107,5 @@ jobs:
           )
           assert printed.stdout.split() == ["stateset", dist.version], printed.stdout
           PY
-          "$bin"/python -I "$RUNNER_TEMP/check_installed.py" "$bin/stateset"
+          "$bin"/python -I "$RUNNER_TEMP/check_installed.py" "$bin/stateset" \
+            "$GITHUB_WORKSPACE/pyproject.toml"

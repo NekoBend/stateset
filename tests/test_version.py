@@ -85,7 +85,8 @@ def test_the_version_matches_pyproject() -> None:
 
 def test_the_readme_names_the_version() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    named = re.findall(r"\bversion (\d\S*?)[;,.]?\s", readme)
+    status = readme.split("\n## Status\n", 1)[1].split("\n## ", 1)[0]
+    named = re.findall(r"\bversion (\d\S*?)[;,.]?\s", status)
     assert named
     assert set(named) == {stateset.__version__}
 

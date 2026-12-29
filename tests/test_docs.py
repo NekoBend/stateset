@@ -3,7 +3,8 @@
 Every ```python block of README.md and docs is parsed and each of its imports is
 run; nothing else of an example runs, because the examples talk to a device. A
 link inside the repository must lead to a file, and to a heading of it when it
-names one. Links to other sites are not followed.
+names one. Links to other sites are not followed. Only one form of link is used,
+``[text](target)``: a title or a reference would not be checked, so they fail.
 """
 
 from __future__ import annotations
@@ -23,10 +24,13 @@ ROOT = next(
 FILES = [
     ROOT / "README.md",
     ROOT / "SECURITY.md",
-    *sorted((ROOT / "docs").glob("*.md")),
+    *sorted((ROOT / "docs").rglob("*.md")),
 ]
 BLOCK = re.compile(r"^```python\n(.*?)^```", re.MULTILINE | re.DOTALL)
-LINK = re.compile(r"\]\(([^)\s]+)\)")
+LINK = re.compile(r"\]\(([^)]*)\)")
+# ``[text][name]`` and ``[name]: target``.
+REFERENCE = re.compile(r"\]\[|^ {0,3}\[[^\]]+\]:", re.MULTILINE)
+CODE = re.compile(r"^```.*?^```|`[^`\n]+`", re.MULTILINE | re.DOTALL)
 
 
 def heading_ids(text: str) -> set[str]:
@@ -41,9 +45,10 @@ def heading_ids(text: str) -> set[str]:
 
 def broken_links(path: Path) -> list[str]:
     """Return the links of the page at `path` into the repository with no target."""
-    broken = []
-    for link in LINK.findall(path.read_text(encoding="utf-8")):
-        if re.match(r"[a-z]+:", link):
+    text = CODE.sub("`code`", path.read_text(encoding="utf-8"))
+    broken = [match.group() for match in REFERENCE.finditer(text)]
+    for link in LINK.findall(text):
+        if re.fullmatch(r"https://\S+", link):
             continue
         file, _, heading = link.partition("#")
         target = path.parent / file if file else path
@@ -63,7 +68,9 @@ def example_imports(text: str) -> list[tuple[str, str]]:
             if isinstance(node, ast.Import):
                 found += [(alias.name, "") for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
-                found += [(node.module or "", alias.name) for alias in node.names]
+                # The dots of a relative import stay: it cannot work in an example.
+                module = "." * node.level + (node.module or "")
+                found += [(module, alias.name) for alias in node.names]
     return found
 
 
@@ -82,6 +89,15 @@ def test_a_broken_link_is_found(tmp_path: Path) -> None:
     assert broken_links(page) == ["#gone", "gone.md"]
 
 
+@pytest.mark.parametrize(
+    "text", ['[1](page.md "Title")', "[1][page]", "[page]: page.md", "[1](<page.md>)"]
+)
+def test_another_form_of_link_is_refused(tmp_path: Path, text: str) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(f"{text}\n\n`[1][code]`\n", encoding="utf-8")
+    assert len(broken_links(page)) == 1
+
+
 def test_the_examples_import_what_exists() -> None:
     imports = [
         item for path in FILES for item in example_imports(path.read_text("utf-8"))
@@ -90,3 +106,10 @@ def test_the_examples_import_what_exists() -> None:
     for module, name in imports:
         loaded = importlib.import_module(module)
         assert not name or hasattr(loaded, name), (module, name)
+
+
+def test_a_relative_import_is_told_from_an_absolute_one() -> None:
+    text = "```python\nfrom .stateset import Device\nfrom stateset import cli\n```\n"
+    assert example_imports(text) == [(".stateset", "Device"), ("stateset", "cli")]
+    with pytest.raises(TypeError):
+        importlib.import_module(".stateset")

@@ -1,4 +1,4 @@
-"""Tests for ``uiprobe launch``."""
+"""Tests for ``stateset launch``."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def invoke(
     return code, captured.out, captured.err
 
 
-# --- uiprobe launch ---
+# --- stateset launch ---
 
 
 @pytest.mark.usefixtures("clock")

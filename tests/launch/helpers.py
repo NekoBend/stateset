@@ -73,9 +73,9 @@ SCREENS = (
 def capture(name: str, *, marker: bool | None = None) -> bytes:
     """The output in tests/data/launch/`name` without its ``#`` header.
 
-    `marker` False drops a last ``uiprobe-exit:`` line (the capture's own
-    suffix, which uiprobe does not send with resolve-activity); True appends
-    ``uiprobe-exit:0`` to a capture made without the suffix.
+    A capture ends with an ``uiprobe-exit:`` line when its command was sent with
+    that suffix. `marker` False drops the line, for a reply without it; True
+    appends ``uiprobe-exit:0`` to a capture made without the suffix.
     """
     lines = (DATA / name).read_bytes().splitlines(keepends=True)
     body = list(itertools.dropwhile(lambda line: line.startswith(b"#"), lines))
