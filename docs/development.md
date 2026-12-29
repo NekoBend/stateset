@@ -1,0 +1,61 @@
+# Development
+
+With [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
+uv run pytest
+```
+
+CI runs these checks and the tests on Linux and Windows with Python 3.12, 3.13 and 3.14. On both systems it also builds the wheel with Python 3.12, installs it outside the checkout, imports every module from the installed wheel and runs `stateset` from it. macOS is not tested in CI yet.
+
+To change the version, change `version` in `pyproject.toml`, `__version__` in `src/stateset/__init__.py` and the version in the Status section of `README.md` together, then run `uv lock`. `tests/test_version.py` fails when any of these differ, and CI fails when `uv.lock` is stale.
+
+stateset was part of [uiprobe](https://github.com/NekoBend/uiprobe) before it had a repository of its own. The commits that came along name the pull requests of that repository as `NekoBend/uiprobe#N`, and speak of files that stayed there.
+
+## The tests
+
+The tests need no device and no adb. They use a fake adb server on a loopback port, and a guard makes any test that tries to reach another address or start another program fail. `tests/fake_device.py` is a fake Android device on that server. The guard has one exception, the fixture `local_sh`: while a test holds it, it may run `/bin/sh -c SCRIPT` for exactly the script that it registered. `tests/test_vibrate.py` runs the vibrate script with it, on stand-ins for `getprop` and `cmd`. The tests that need a shell script are skipped on Windows.
+
+For a stronger guarantee on Linux, run the tests inside a network namespace that has no route out. With `UIPROBE_TEST_REQUIRE_OFFLINE=1` the session refuses to start when the process still has one:
+
+```sh
+uv sync
+UIPROBE_TEST_REQUIRE_OFFLINE=1 unshare -rn uv run --offline pytest
+```
+
+## The dependencies
+
+`pyproject.toml` names one full commit each of [uiprobe](https://github.com/NekoBend/uiprobe), [adbwire](https://github.com/NekoBend/adbwire) and [adbguest](https://github.com/NekoBend/adbguest). The commit of adbwire must be the one that uiprobe names, or `uv lock` fails: one package cannot come from two commits. Run `uv sync` after switching to a branch that uses other commits.
+
+Some files under `tests/` are copies from uiprobe and adbwire: the guards, the fake adb server, the fake device and the scanners of the source. The first line of each names the file and the commit it comes from. Do not change a copy here: change the file where it comes from, then copy it.
+
+To use a newer commit of a dependency:
+
+1. Write its full id in `dependencies` in `pyproject.toml`, and its version in the comment there. With a newer uiprobe, take the commit of adbwire that it names.
+2. Run `uv lock` and `uv sync`.
+3. Copy each file of `COPIES` in `tests/test_own_dependencies.py` that comes from it anew, and put the line with the new commit above it.
+
+`tests/test_own_dependencies.py` fails when `pyproject.toml`, `uv.lock`, the first lines of the copies and the installed packages do not name the same commits. It cannot see whether the text of a copy is the one of that commit.
+
+## Rules of the source
+
+stateset imports only the standard library, adbwire, adbguest and a few modules of uiprobe: `uiprobe.device`, `uiprobe.device.readstate`, `uiprobe.device.screen` and `uiprobe.errors`, and for the command line also `uiprobe._clishared`, the parts that every program built on uiprobe shares. `tests/test_layers.py` lists them, and every module of stateset, so a new one has to be added there.
+
+| Module | What it does |
+| --- | --- |
+| `stateset.device` | `stateset.Device`: `uiprobe.Device` plus the two mixins below. |
+| `stateset.apps`, `stateset.launch` | Starting and stopping an app, and reading the reply of `am start`. |
+| `stateset.vibrate` | The vibration: the script that is sent, and how its reply is read. |
+| `stateset.clipboard` | Text on the device clipboard, through the helper of adbguest. `uidrive` builds its paste route on this mixin; `stateset.Device` does not have it. |
+| `stateset.state` | What the mixins declare for the type checker. |
+| `stateset.cli` | The command line. |
+
+uidrive and uicrawl use names of stateset that are not public. `tests/test_promised_names.py` lists the names that they use: look there before you change or remove one that nothing here uses.
+
+A request that changes the device goes out only while the device is proven, and a request sent through `_shell` or `_shell_text` counts as one unless it is marked as a read. stateset marks none. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey ` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
+
+stateset opens no file and no socket and starts no process. `tests/test_offline_guard.py` checks the source for that; it is a review aid, not a defense against deliberate evasion.
