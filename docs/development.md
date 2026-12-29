@@ -64,4 +64,4 @@ A `Device` can be pinned (`pin=True`): it then remembers the identity of the dev
 
 For the pin, a request sent through `_shell` or `_shell_text` counts as one that changes the device unless it is marked as a read. stateset marks none. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey ` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
 
-stateset opens no file and no socket and starts no process. `tests/test_offline_guard.py` checks the source for that; it is a review aid, not a defense against deliberate evasion.
+The source of stateset opens no file and no socket and starts no process itself; adbwire, through which it reaches the device, opens the connection to the adb server and can start that server (`adb start-server`). `tests/test_offline_guard.py` checks the source of stateset; it is a review aid, not a defense against deliberate evasion.
