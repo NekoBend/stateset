@@ -511,11 +511,40 @@ def _vibrate_with_a_nonzero_status(android: FakeAndroid, device: Device) -> None
     android.answer_input()
 
 
+def _vibrate_answered(reply: bytes, ms: int) -> Callable[[FakeAndroid, Device], None]:
+    """A vibrate whose reply is `reply`, which does not have the shape of any reply
+    to the request."""
+
+    def fail(android: FakeAndroid, device: Device) -> None:
+        android.override(re.compile(r"^nl=\$\(echo; echo \.\);"), reply)
+        with pytest.raises(InputFailedError) as info:
+            device.vibrate(ms)
+        assert info.value.details["reason"] == "unexpected_output"
+
+    return fail
+
+
 _FAILURES = [
     _stop_status_one,
     _start_without_the_success_lines,
     _vibrate_cut_before_its_marker,
     _vibrate_with_a_nonzero_status,
+    pytest.param(
+        _vibrate_answered(b"uiprobe-api:36\n" + b"x" * 65537, 100),
+        id="_vibrate_with_a_reply_that_is_too_long",
+    ),
+    pytest.param(
+        _vibrate_answered(b"no level line\nuiprobe-exit:0\n", 100),
+        id="_vibrate_without_a_level",
+    ),
+    pytest.param(
+        _vibrate_answered(b"uiprobe-api:25\nuiprobe-exit:0\n", 100),
+        id="_vibrate_below_the_lowest_level_without_the_refusal",
+    ),
+    pytest.param(
+        _vibrate_answered(b"uiprobe-api:27\nuiprobe-exit:0\n", 201),
+        id="_vibrate_over_the_limit_without_the_refusal",
+    ),
 ]
 
 

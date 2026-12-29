@@ -7,8 +7,8 @@ import re
 import pytest
 
 from stateset import Device
-from tests.adbwire.fake_adb_server import Reset
-from tests.fake_device import FakeAndroid
+from tests.adbwire.fake_adb_server import FakeAdbServer, Reset
+from tests.fake_device import El, FakeAndroid, Screen
 from tests.launch.helpers import (
     LAUNCHER,
     MARK,
@@ -16,6 +16,7 @@ from tests.launch.helpers import (
     RESOLVE,
     RESOLVE_PREFIX,
     SCREENS,
+    SERIAL,
     SETTINGS,
     SHOP,
     START,
@@ -524,3 +525,42 @@ def test_launch_does_not_resend_after_a_connection_error(device, android, fake_a
     with pytest.raises(AdbError):
         device.launch(SHOP)
     assert sent(fake_adb, before) == [RESOLVE, START]
+
+
+# --- a launch end to end, with the activity as the app declares it ---
+
+
+def _start_of_a_declared(
+    fake_adb: FakeAdbServer, component: str
+) -> tuple[FakeAndroid, Device]:
+    screens = (
+        Screen("launcher", "com.example.launcher/.Home", (El((0, 0, 9, 9)),)),
+        Screen("declared", component, (El((0, 0, 9, 9)),)),
+    )
+    phone = FakeAndroid(fake_adb, SERIAL, screens, start="launcher")
+    return phone, Device(adb_server=fake_adb.address)
+
+
+def test_a_nested_class_is_quoted_for_the_shell(fake_adb):
+    phone, device = _start_of_a_declared(fake_adb, f"{SHOP}/{SHOP}.Outer$Inner")
+    assert device.launcher_activity(SHOP) == f"{SHOP}/.Outer$Inner"
+    device.launch(SHOP)
+    full = f"{SHOP}/{SHOP}.Outer$Inner\nuiprobe-exit:0\n".encode()
+    phone.override(re.compile(r"^cmd package"), full)  # a full spelling read
+    device.launch(SHOP, restart=True)
+    assert phone.screen.name == "declared"
+    starts = [c for _, _, c in fake_adb.commands if c.startswith("am start")]
+    # In single quotes, or the shell would read $Inner as a variable.
+    assert starts == [
+        start_of(f"'{SHOP}/.Outer$Inner'"),
+        start_of(f"'{SHOP}/{SHOP}.Outer$Inner'"),
+    ]
+    assert fake_adb.unexpected == []
+
+
+def test_a_component_declared_in_full_is_started_in_its_short_form(fake_adb):
+    phone, device = _start_of_a_declared(fake_adb, f"{SHOP}/{SHOP}.Main")
+    assert device.launcher_activity(SHOP) == f"{SHOP}/.Main"  # short, as read
+    device.launch(SHOP)
+    assert phone.screen.name == "declared"
+    assert fake_adb.unexpected == []

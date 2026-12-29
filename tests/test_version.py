@@ -83,6 +83,13 @@ def test_the_version_matches_pyproject() -> None:
     assert stateset.__version__ == project()["version"]
 
 
+def test_the_readme_names_the_version() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    named = re.findall(r"\bversion (\d\S*?)[;,.]?\s", readme)
+    assert named
+    assert set(named) == {stateset.__version__}
+
+
 def test_the_program_is_the_one_installed() -> None:
     assert project()["scripts"]["stateset"] == "stateset.cli:main"
 

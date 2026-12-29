@@ -60,8 +60,8 @@ SOURCE = (
 )
 # Used only by tests outside this folder: values they patch, the modules and
 # methods they reach into, the names each package has to export, and the names
-# that were in uiprobe before the packages were separated
-# (tests/test_old_names.py with tests/data/base_modules.json).
+# that were in uiprobe before the packages were separated (the table "Old names"
+# in docs/python.md of uiprobe).
 TESTS = (
     "stateset",
     "stateset.AdbError",

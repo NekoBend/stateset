@@ -136,8 +136,24 @@ TWO_DISPLAYS = (
     [
         (TWO_DISPLAYS, True),
         (TWO_DISPLAYS.replace("  mTopFocusedDisplayId=1\n", ""), False),
+        # Only exact lines that agree on a display name it.
+        (
+            TWO_DISPLAYS.replace("mTopFocusedDisplayId=1", "mTopFocusedDisplayId=1x"),
+            False,
+        ),
+        (TWO_DISPLAYS + "  mTopFocusedDisplayId=2\n", False),
+        (
+            TWO_DISPLAYS.replace("mTopFocusedDisplayId=1", "mTopFocusedDisplayId=-1"),
+            False,
+        ),
     ],
-    ids=["focus_on_display_1", "focused_display_unknown"],
+    ids=[
+        "focus_on_display_1",
+        "focused_display_unknown",
+        "malformed",
+        "disagreeing",
+        "invalid",
+    ],
 )
 def test_launch_says_when_another_display_has_the_focus(device, android, window, named):
     android.override(re.compile(r"^dumpsys window\Z"), window.encode())

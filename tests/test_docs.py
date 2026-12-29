@@ -1,0 +1,92 @@
+"""The documentation: its examples import what exists, its links have a target.
+
+Every ```python block of README.md and docs is parsed and each of its imports is
+run; nothing else of an example runs, because the examples talk to a device. A
+link inside the repository must lead to a file, and to a heading of it when it
+names one. Links to other sites are not followed.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = next(
+    path
+    for path in Path(__file__).resolve().parents
+    if (path / "pyproject.toml").is_file()
+)
+FILES = [
+    ROOT / "README.md",
+    ROOT / "SECURITY.md",
+    *sorted((ROOT / "docs").glob("*.md")),
+]
+BLOCK = re.compile(r"^```python\n(.*?)^```", re.MULTILINE | re.DOTALL)
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def heading_ids(text: str) -> set[str]:
+    """Return the names by which GitHub links to the headings of `text`."""
+    text = re.sub(r"^```.*?^```", "", text, flags=re.MULTILINE | re.DOTALL)
+    found = set()
+    for title in re.findall(r"^#+ (.+)$", text, flags=re.MULTILINE):
+        kept = re.sub(r"[^\w\- ]", "", title.lower())
+        found.add(kept.replace(" ", "-"))
+    return found
+
+
+def broken_links(path: Path) -> list[str]:
+    """Return the links of the page at `path` into the repository with no target."""
+    broken = []
+    for link in LINK.findall(path.read_text(encoding="utf-8")):
+        if re.match(r"[a-z]+:", link):
+            continue
+        file, _, heading = link.partition("#")
+        target = path.parent / file if file else path
+        if not target.exists() or (
+            heading and heading not in heading_ids(target.read_text(encoding="utf-8"))
+        ):
+            broken.append(link)
+    return broken
+
+
+def example_imports(text: str) -> list[tuple[str, str]]:
+    """Return (module, name) of each import in the examples of `text`; the name of
+    a module that is imported as a whole is empty."""
+    found = []
+    for block in BLOCK.findall(text):
+        for node in ast.walk(ast.parse(block)):
+            if isinstance(node, ast.Import):
+                found += [(alias.name, "") for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                found += [(node.module or "", alias.name) for alias in node.names]
+    return found
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.name)
+def test_every_link_into_the_repository_has_a_target(path: Path) -> None:
+    assert broken_links(path) == []
+
+
+def test_a_broken_link_is_found(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        "# A `b` title\n[1](#a-b-title) [2](page.md#a-b-title) [3](#gone)"
+        " [4](gone.md) [5](https://example.com/gone.md)\n",
+        encoding="utf-8",
+    )
+    assert broken_links(page) == ["#gone", "gone.md"]
+
+
+def test_the_examples_import_what_exists() -> None:
+    imports = [
+        item for path in FILES for item in example_imports(path.read_text("utf-8"))
+    ]
+    assert ("stateset", "Device") in imports
+    for module, name in imports:
+        loaded = importlib.import_module(module)
+        assert not name or hasattr(loaded, name), (module, name)

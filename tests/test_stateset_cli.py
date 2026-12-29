@@ -186,6 +186,15 @@ def test_each_command_has_its_help(capsys):
         assert capsys.readouterr().out.startswith(f"usage: stateset {command} ")
 
 
+@pytest.mark.parametrize(
+    "quoted", ["am force-stop --user current", "am start -W --user current"]
+)
+def test_the_help_of_launch_quotes_the_commands_with_their_user(capsys, quoted):
+    # The help names the app stop and start as they are sent.
+    assert cli.run(["launch", "--help"]) == 0
+    assert quoted in " ".join(capsys.readouterr().out.split())
+
+
 def test_version_names_the_program(capsys):
     assert cli.run(["--version"]) == 0
     assert capsys.readouterr().out == f"stateset {__version__}\n"
