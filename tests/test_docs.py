@@ -26,16 +26,18 @@ FILES = [
     ROOT / "SECURITY.md",
     *sorted((ROOT / "docs").rglob("*.md")),
 ]
-BLOCK = re.compile(r"^```python\n(.*?)^```", re.MULTILINE | re.DOTALL)
+# A block of code: what stands before its fence (in a list or a quotation), its
+# language and its text.
+BLOCK = re.compile(r"^([ >]*)```(\w*)\n(.*?)^\1```", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)]*)\)")
 # ``[text][name]`` and ``[name]: target``.
-REFERENCE = re.compile(r"\]\[|^ {0,3}\[[^\]]+\]:", re.MULTILINE)
-CODE = re.compile(r"^```.*?^```|`[^`\n]+`", re.MULTILINE | re.DOTALL)
+REFERENCE = re.compile(r"\]\[|^[ >]*\[[^\]]+\]:", re.MULTILINE)
+SPAN = re.compile(r"`[^`\n]+`")
 
 
 def heading_ids(text: str) -> set[str]:
     """Return the names by which GitHub links to the headings of `text`."""
-    text = re.sub(r"^```.*?^```", "", text, flags=re.MULTILINE | re.DOTALL)
+    text = BLOCK.sub("", text)
     found = set()
     for title in re.findall(r"^#+ (.+)$", text, flags=re.MULTILINE):
         kept = re.sub(r"[^\w\- ]", "", title.lower())
@@ -45,7 +47,7 @@ def heading_ids(text: str) -> set[str]:
 
 def broken_links(path: Path) -> list[str]:
     """Return the links of the page at `path` into the repository with no target."""
-    text = CODE.sub("`code`", path.read_text(encoding="utf-8"))
+    text = SPAN.sub("`code`", BLOCK.sub("", path.read_text(encoding="utf-8")))
     broken = [match.group() for match in REFERENCE.finditer(text)]
     for link in LINK.findall(text):
         if re.fullmatch(r"https://\S+", link):
@@ -63,8 +65,12 @@ def example_imports(text: str) -> list[tuple[str, str]]:
     """Return (module, name) of each import in the examples of `text`; the name of
     a module that is imported as a whole is empty."""
     found = []
-    for block in BLOCK.findall(text):
-        for node in ast.walk(ast.parse(block)):
+    for lead, language, body in BLOCK.findall(text):
+        if language != "python":
+            continue
+        # Without what stands before the block; an empty line may lack its spaces.
+        lines = [line[len(lead) :] for line in body.splitlines()]
+        for node in ast.walk(ast.parse("\n".join(lines))):
             if isinstance(node, ast.Import):
                 found += [(alias.name, "") for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -90,7 +96,15 @@ def test_a_broken_link_is_found(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ['[1](page.md "Title")', "[1][page]", "[page]: page.md", "[1](<page.md>)"]
+    "text",
+    [
+        '[1](page.md "Title")',
+        "[1][page]",
+        "[page]: page.md",
+        "> [page]: page.md",
+        "   [page]: page.md",
+        "[1](<page.md>)",
+    ],
 )
 def test_another_form_of_link_is_refused(tmp_path: Path, text: str) -> None:
     page = tmp_path / "page.md"
@@ -106,6 +120,16 @@ def test_the_examples_import_what_exists() -> None:
     for module, name in imports:
         loaded = importlib.import_module(module)
         assert not name or hasattr(loaded, name), (module, name)
+
+
+@pytest.mark.parametrize("lead", ["", "   ", "> "])
+def test_code_in_a_list_or_a_quotation_is_code(tmp_path: Path, lead: str) -> None:
+    code = ["```python", "from stateset import cli", "", 'a["b"]["c"]', "```"]
+    text = "\n".join(f"{lead}{line}" for line in ["Text:", *code]) + "\n"
+    page = tmp_path / "page.md"
+    page.write_text(text, encoding="utf-8")
+    assert broken_links(page) == []
+    assert example_imports(text) == [("stateset", "cli")]
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:

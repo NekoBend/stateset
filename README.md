@@ -42,7 +42,7 @@ CI tests stateset on Linux and Windows with Python 3.12, 3.13 and 3.14. The test
 
 ## Installation
 
-Older versions of uiprobe contained stateset. When an environment holds such a uiprobe, uninstall it before you install stateset there (`pip uninstall uiprobe`, or `uv tool uninstall uiprobe`): two copies of one package in one environment write over each other's files.
+Older versions of uiprobe contained stateset. When an environment holds such a uiprobe, uninstall it before you install stateset there (`pip uninstall uiprobe`, or `uv tool uninstall uiprobe`): two copies of one package in one environment write over each other's files. If that has happened already, [When packages were mixed](https://github.com/NekoBend/uiprobe#when-packages-were-mixed) says how to repair it.
 
 In a virtual environment, with the commands `stateset` and `uiprobe` and the Python packages:
 
