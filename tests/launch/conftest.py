@@ -11,7 +11,7 @@ from adbwire import pin as device_pin
 from adbwire import state as device_state
 from stateset import Device
 from tests.fake_device import FakeAndroid
-from tests.stateset.launch.helpers import (
+from tests.launch.helpers import (
     MISSING,
     SCREENS,
     SERIAL,

@@ -9,7 +9,7 @@ import pytest
 
 from stateset import Device
 from tests.fake_device import El, FakeAndroid, Screen
-from tests.stateset.launch.helpers import (
+from tests.launch.helpers import (
     DATA,
     MARK,
     MISSING,

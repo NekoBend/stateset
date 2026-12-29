@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from tests.adbwire.fake_adb_server import Reset
-from tests.stateset.launch.helpers import (
+from tests.launch.helpers import (
     RESOLVE,
     SHOP,
     START,

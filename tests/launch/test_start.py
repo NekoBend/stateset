@@ -9,7 +9,7 @@ import pytest
 from stateset import Device
 from tests.adbwire.fake_adb_server import Reset
 from tests.fake_device import FakeAndroid
-from tests.stateset.launch.helpers import (
+from tests.launch.helpers import (
     LAUNCHER,
     MARK,
     OK_36,
