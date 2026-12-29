@@ -201,9 +201,11 @@ class _AppsMixin(_StateSetState):
         """`launch` after its arguments were checked.
 
         No request of the launch starts an adb server: it uses only a server
-        that is already there, so a server that went away cannot be replaced
-        by one that lists another device under the serial. After the first
-        request, a request that fails (also one a read swallows) ends it.
+        that is already there. After the first request, a request that fails
+        (also one a read swallows) ends it, so a server that is gone when a
+        request goes out ends the launch. A server that another program started
+        again between two requests is not noticed, and it can list another
+        device under the serial.
         `activity`, when given, is a launcher activity the caller read with
         `_start_component` right before (the crawl: then its last checks,
         then the start, with nothing read in between).
