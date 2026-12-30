@@ -1,6 +1,6 @@
 # Installation
 
-stateset is not on PyPI. Both ways below install it from GitHub, so `git` is needed.
+stateset is not on PyPI. Both ways below install it from GitHub, so `git` is needed. Remove an [older uiprobe](#an-older-uiprobe-in-the-same-environment) from the environment first.
 
 | You want | Run |
 | --- | --- |
@@ -13,8 +13,11 @@ stateset is not on PyPI. Both ways below install it from GitHub, so `git` is nee
 
 Older versions of uiprobe contained stateset. Two copies of one package in one environment write over each other's files, so remove such a uiprobe before you install stateset there:
 
-- installed with pip: `pip uninstall uiprobe`
-- installed with uv: `uv tool uninstall uiprobe`
+| It was installed with | Remove it with |
+| --- | --- |
+| `pip install`, in a virtual environment | `pip uninstall uiprobe` |
+| `uv pip install`, in a virtual environment | `uv pip uninstall uiprobe` |
+| `uv tool install` | `uv tool uninstall uiprobe` |
 
 If both are in one environment already, [When packages were mixed](https://github.com/NekoBend/uiprobe#when-packages-were-mixed) says how to repair it.
 

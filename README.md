@@ -5,24 +5,32 @@
 Start and stop Android apps and make a device vibrate, from the command line or
 from Python.
 
+On an emulator or a test device, with a package that is installed there:
+
 ```console
-$ stateset launch com.example.shop
+$ stateset -s emulator-5554 launch com.example.shop
 launched com.example.shop
-$ stateset vibrate --ms 2000
-sent a 2000 ms vibration (API 36): cmd vibrator_manager synced -B -d uiprobe oneshot 2000
+$ stateset -s emulator-5554 vibrate --ms 200
+sent a 200 ms vibration (API 36): cmd vibrator_manager synced -B -d uiprobe oneshot 200
 ```
 
 - **Waits:** `launch` returns when the app is in front, or fails with a reason.
-- **Sends once:** a stop, a start or a vibration is never sent a second time.
+- **No resending:** one call sends its stop, its start or its vibration at most once,
+  also when the reply is lost.
 - **Reads too:** in Python, the device object can also read the screen
   ([uiprobe](https://github.com/NekoBend/uiprobe)).
 
-**Status: alpha.** This is a development snapshot, version 0.1.0a1.dev0. Anything
-may change in a later version.
+**Status: alpha.** This is a development snapshot, version 0.1.0a1.dev0; no alpha is
+tagged yet. Anything may change in a later version.
 
 ## Installation
 
-stateset is not on PyPI. Install it from GitHub (git is needed):
+**Is an older uiprobe in the same environment?** Older versions contained stateset.
+Uninstall that uiprobe first
+([why, and how to repair it](docs/installation.md#an-older-uiprobe-in-the-same-environment)).
+
+stateset is not on PyPI. In a virtual environment, install it from GitHub (git is
+needed):
 
 ```sh
 pip install git+https://github.com/NekoBend/stateset.git
@@ -33,10 +41,6 @@ Only the command, in an environment of its own:
 ```sh
 uv tool install git+https://github.com/NekoBend/stateset.git
 ```
-
-**Is an older uiprobe installed there?** Older versions contained stateset.
-Uninstall that uiprobe first
-([why, and how to repair it](docs/installation.md#an-older-uiprobe-in-the-same-environment)).
 
 ## What it can do
 
@@ -50,8 +54,8 @@ Uninstall that uiprobe first
 
 ## Examples
 
-Restart a slow app on one device, with a time limit of 20 seconds in place of 10
-([what it limits](docs/commands.md#launching-an-app)):
+Restart a slow app. It gets up to 20 seconds to answer the start, and then up to 20
+more to come to the front ([the exact limits](docs/commands.md#launching-an-app)):
 
 ```sh
 stateset -s emulator-5554 launch com.example.shop --restart --timeout 20
@@ -62,7 +66,7 @@ Start an app from Python, read its screen, and stop it:
 ```python
 from stateset import Device
 
-device = Device()  # or Device("emulator-5554")
+device = Device("emulator-5554")
 device.launch("com.example.shop")
 print(device.dump().activity)
 device.stop_app("com.example.shop")
@@ -76,7 +80,8 @@ device.stop_app("com.example.shop")
   payment methods or messages
   ([safety](docs/safety.md#real-devices-and-test-accounts)).
 - **Check which device is used:** the one given with `-s`, else the one named in
-  `ANDROID_SERIAL`, else the only ready one. `adb devices` lists them.
+  `ANDROID_SERIAL`, else the only ready one. `uiprobe devices` lists them, with the
+  same options for the server ([how to get it](docs/installation.md)).
 - **`launch` checks which app is in front, not which screen it shows**
   ([what it checks](docs/commands.md#launching-an-app)).
 - **Exit 0 of `vibrate` does not prove that the device vibrated.** Silent mode, for
@@ -90,9 +95,10 @@ device.stop_app("com.example.shop")
 
 ## Requirements
 
-- Python 3.12 or newer. Tested on Linux and Windows, not on macOS.
+- Python 3.12 or newer. CI tests on Linux and Windows, not on macOS.
 - `adb` from the Android SDK Platform-Tools, and a device or emulator.
-- `vibrate` needs Android 8.0 (API 26) or newer.
+- `vibrate` needs Android 8.0 (API 26) or newer. Android 8.0 to 9 (API 26 to 28) accept
+  at most `--ms 200`, less than the default of 500.
 
 ## Documentation
 
@@ -114,16 +120,8 @@ device.stop_app("com.example.shop")
 
 ## Development
 
-With [uv](https://docs.astral.sh/uv/), from the repository root. No device is
-needed: the tests use a fake adb server.
-
-```sh
-uv sync
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-```
+`uv sync`, then `uv run pytest`. No device is needed: the tests use a fake adb server.
+The other checks and the rules of the source: [development.md](docs/development.md).
 
 ## License
 
