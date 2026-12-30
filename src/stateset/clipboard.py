@@ -58,8 +58,19 @@ takes for the file. What follows is the helper's."""
 PLACED: Final = "uiprobe-placed"
 """The line the command below prints when the file is written."""
 
+_CLOSE_FOLDERS: Final = (
+    f"if [ -d {OAT_DIRECTORY} ] && [ ! -L {OAT_DIRECTORY} ]; then"
+    f" chmod go-w {OAT_DIRECTORY} || exit 1; for d in {OAT_DIRECTORY}/*; do"
+    ' if [ -d "$d" ] && [ ! -L "$d" ]; then chmod go-w "$d" || exit 1; fi; done; fi;'
+)
+"""Takes the right to write from everybody else on the folders of the compiled
+copies; ends the (sub)shell when it cannot. ``oat`` goes first and is listed only
+then, so that no folder is added behind the list. A linked folder is left
+alone: `_REMOVE_COMPILED`, which comes next, refuses it."""
+
 HELPER_COMMAND: Final = (
-    f"(umask 077; set -C; {_REMOVE_COMPILED} [ $left = 0 ] && rm -f {DEVICE_JAR}"
+    f"umask 077; (set -C; {_CLOSE_FOLDERS} {_REMOVE_COMPILED}"
+    f" [ $left = 0 ] && rm -f {DEVICE_JAR}"
     f" && dd bs=1 count={HELPER_SIZE} 2>/dev/null >{DEVICE_JAR})"
     f" && echo {PLACED}"
     f" && CLASSPATH={DEVICE_JAR} exec app_process / uiprobe.ClipHelper"
@@ -69,8 +80,10 @@ HELPER_COMMAND: Final = (
 Its input is the jar, then the text. The file is always a new one (``set -C``: an
 existing file or link is never written into) that only its owner can open, and the
 same command starts it. Compiled copies of an earlier run go first, so that none
-of them is used; when one may be left, nothing is written or started. ``dd``
-reads one byte at a time, so it takes nothing of what comes after the jar."""
+of them is used; when one may be left, or their folders cannot be
+closed to others, nothing is written or started. The umask holds for the helper
+too, so the folders that it makes are closed from the start. ``dd`` reads one byte
+at a time, so it takes nothing of what comes after the jar."""
 
 HELPER_WRITE_TIMEOUT: Final = 10.0
 """Seconds of silence allowed while the device writes the helper's file."""

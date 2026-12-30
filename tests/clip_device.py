@@ -27,7 +27,10 @@ PLACED = b"uiprobe-placed\n"
 # The whole command, typed out: no part of it is taken from stateset, so a change
 # of one character there is refused here.
 COMMAND = (
-    "(umask 077; set -C;"
+    "umask 077; (set -C;"
+    " if [ -d /data/local/tmp/oat ] && [ ! -L /data/local/tmp/oat ]; then"
+    " chmod go-w /data/local/tmp/oat || exit 1; for d in /data/local/tmp/oat/*; do"
+    ' if [ -d "$d" ] && [ ! -L "$d" ]; then chmod go-w "$d" || exit 1; fi; done; fi;'
     " left=0; if [ -L /data/local/tmp/oat ]; then left=1;"
     " elif [ -d /data/local/tmp/oat ]; then"
     " if [ ! -r /data/local/tmp/oat ] || [ ! -x /data/local/tmp/oat ]"
