@@ -55,8 +55,7 @@ def taken(source: str) -> list[int]:
 
 def test_the_requests_of_the_package_are_seen() -> None:
     # With no mark to find, show that there are requests to look at: the
-    # stop, the start, the vibrate script, and the helper's push, start and
-    # clean-up.
+    # stop, the start, the vibrate script, and the helper's start and clean-up.
     calls = [
         node.func.attr
         for path in STATESET_DIR.rglob("*.py")
@@ -65,7 +64,7 @@ def test_the_requests_of_the_package_are_seen() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in REQUESTS
     ]
-    assert sorted(calls) == ["_call"] * 3 + ["_shell_text"] * 3
+    assert sorted(calls) == ["_call"] * 2 + ["_shell_text"] * 3
 
 
 def test_every_read_only_request_is_listed() -> None:

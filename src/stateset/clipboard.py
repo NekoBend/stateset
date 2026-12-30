@@ -1,10 +1,10 @@
 """`_ClipboardSetMixin`: text on the device clipboard, through a helper.
 
-The helper (`adbguest.clipjar`) is pushed to the device, run with
-``app_process``, given the text on its input and later told to clear the
-clipboard; afterwards one command proves the device and removes the jar and
-its compiled copies. These methods send nothing on their own: the paste route
-of the input side (`Device.paste_text` in `uidrive.clipboard`) calls
+One command writes the helper's file (`adbguest.clipjar`) on the device and
+runs it with ``app_process``. The helper is given the text on its input and later
+told to clear the clipboard; afterwards one command proves the device and removes
+the jar and its compiled copies. These methods send nothing on their own: the
+paste route of the input side (`Device.paste_text` in `uidrive.clipboard`) calls
 them around its own steps (the checks of the field and the paste key).
 """
 
@@ -28,8 +28,28 @@ OAT_DIRECTORY: Final = "/data/local/tmp/oat"
 """Where ART may leave the compiled copies of the jar (``<abi>/uiprobe-clip.odex``,
 ``.vdex`` and ``.art``) on some Android versions."""
 
-HELPER_COMMAND: Final = f"CLASSPATH={DEVICE_JAR} app_process / uiprobe.ClipHelper"
-"""The exec command that runs the helper; the text goes to its input."""
+HELPER_SIZE: Final = 2990
+"""The size of the pinned jar in bytes: how much of its input the command below
+takes for the file. What follows is the helper's."""
+
+PLACED: Final = "uiprobe-placed"
+"""The line the command below prints when the file is written."""
+
+HELPER_COMMAND: Final = (
+    f"(umask 077; set -C; rm -f {DEVICE_JAR}"
+    f" && dd bs=1 count={HELPER_SIZE} 2>/dev/null >{DEVICE_JAR})"
+    f" && echo {PLACED}"
+    f" && CLASSPATH={DEVICE_JAR} exec app_process / uiprobe.ClipHelper"
+)
+"""The exec command that writes the helper's file and runs it.
+
+Its input is the jar, then the text. The file is always a new one (``set -C``: an
+existing file or link is never written into) that only its owner can open, and the
+same command starts it. ``dd`` reads one byte at a time, so it takes nothing of
+what comes after the jar."""
+
+HELPER_WRITE_TIMEOUT: Final = 10.0
+"""Seconds of silence allowed while the device writes the helper's file."""
 
 HELPER_START_TIMEOUT: Final = 20.0
 """Seconds of silence allowed while the helper starts and sets the clipboard."""
@@ -91,7 +111,7 @@ class _ClipState:
 
     step: str = "guard"
     stream: ExecStream | None = None
-    started: bool = False  # the push began: something may be on the device
+    started: bool = False  # the command went out: something may be on the device
     sent: bool = False  # the text was sent to the helper
     cleared: bool = False  # the helper printed ``cleared``
     jar_removed: bool = False  # the jar is confirmed gone
@@ -144,31 +164,20 @@ class _ClipboardSetMixin(_StateSetState):
     # --- the steps on the device ---
 
     def _start_helper(self, jar: bytes, state: _ClipState) -> ExecStream:
-        """Push the helper's jar and start the helper, ready for the text.
+        """Have the device write the helper's jar and start it, ready for the text.
 
-        The device is proven before the push and again right before the text
-        goes to the helper. On return ``state.sent`` is True already: from
-        then on the text may be on the clipboard. Returns the helper's stream,
-        which ``state.stream`` keeps for the clean-up (`_release`).
+        One command does both (`HELPER_COMMAND`): the jar goes to its input, and
+        it says when the file is written. The device is proven before that
+        command and again right before the text goes to the helper. On return
+        ``state.sent`` is True already: from then on the text may be on the
+        clipboard. Returns the helper's stream, which ``state.stream`` keeps for
+        the clean-up (`_release`).
         """
         state.step = "push"
         self._time(state)
         self._prove_boot(state)
+        data = require_pinned(jar)  # the very bytes, checked right before
         state.started = True
-        self._call(
-            lambda pin, guard=None: self._client.push(
-                self.serial,
-                DEVICE_JAR,
-                require_pinned(jar),  # the very bytes, checked right before
-                _before_send=guard,
-                **pin,
-            ),
-            strict=True,
-            changing=True,
-            dispatch=self._dispatch(state, state.deadline),
-        )
-        state.step = "set_clip"
-        self._time(state)
         state.stream = stream = self._call(
             lambda pin, guard=None: self._client.open_exec(
                 self.serial, HELPER_COMMAND, _before_send=guard, **pin
@@ -177,6 +186,10 @@ class _ClipboardSetMixin(_StateSetState):
             changing=True,
             dispatch=self._dispatch(state, state.deadline),
         )
+        self._send_stream(stream, data, "push")
+        self._helper_said(stream, PLACED, "push", HELPER_WRITE_TIMEOUT, state)
+        state.step = "set_clip"
+        self._time(state)
         self._prove_boot(state)  # right before the text goes to the helper
         self._time(state)  # a slow proof must not carry the text past the limit
         state.sent = True  # from here the text may be on the clipboard

@@ -2,13 +2,19 @@
 
 The mixin is driven the way a paste route drives it: start the helper, give it
 the text, have it clear the clipboard, release its stream. `ClipDevice` adds
-the mixin to the reading `Device`; every device is a strict `FakeAndroid`, so a
-request it does not expect fails the test. The removal of the helper's file is
-in test_clipboard_cleanup.py.
+the mixin to the reading `Device`; every device is a strict `ClipAndroid`, so a
+request it does not expect fails the test. The command that writes the helper's
+file and starts it also runs in a real shell here. The removal of the file is in
+test_clipboard_cleanup.py.
 """
 
 from __future__ import annotations
 
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
 import threading
 from typing import TYPE_CHECKING, cast
 
@@ -21,21 +27,24 @@ from adbwire.errors import AdbError, AdbwireError, DeviceNotFoundError, InputFai
 from stateset import clipboard
 from stateset.clipboard import _ClipboardSetMixin, _ClipState
 from tests.adbwire.fake_adb_server import Fail
-from tests.fake_device import El, FakeAndroid, Screen
+from tests.clip_device import COMMAND, JAR, ClipAndroid
+from tests.fake_device import El, Screen
 from uiprobe.device import Device
 
 if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from adbwire.select import _Dispatch
-    from tests.adbwire.fake_adb_server import FakeAdbServer, Stream
+    from tests.adbwire.conftest import LocalShell
+    from tests.adbwire.fake_adb_server import FakeAdbServer, Stream, StreamHandler
+    from tests.clip_device import WriteFault
 
 SERIAL = "emulator-5554"
 SCREENS = (Screen("main", "com.example.shop/.Main", (El((0, 0, 100, 100), text="A"),)),)
 TEXT = "caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{HIRAGANA LETTER A} 'one' $HOME"
-JAR = "/data/local/tmp/uiprobe-clip.jar"
-HELPER = f"CLASSPATH={JAR} app_process / uiprobe.ClipHelper"
+PINNED = clipjar.pinned_jar()
 IDENTITY = (
     "getprop ro.kernel.qemu; getprop ro.serialno; getprop ro.build.fingerprint;"
     ' echo "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"'
@@ -213,11 +222,17 @@ def _streams_are_closed(
         sock.close()
 
 
-@pytest.fixture
-def android(fake_adb) -> FakeAndroid:
-    return FakeAndroid(
-        fake_adb, SERIAL, SCREENS, start="main", clipboard=True, transport_id=7
+def clip_android(
+    fake_adb: FakeAdbServer, helper: StreamHandler | None = None
+) -> ClipAndroid:
+    return ClipAndroid(
+        fake_adb, SERIAL, SCREENS, start="main", transport_id=7, helper=helper
     )
+
+
+@pytest.fixture
+def android(fake_adb) -> ClipAndroid:
+    return clip_android(fake_adb)
 
 
 @pytest.fixture
@@ -238,8 +253,7 @@ def scripted(
 ) -> tuple[ClipDevice, Helper]:
     """A pinned device whose helper plays `script`."""
     helper = Helper(*script)
-    fake_adb.on_stream(SERIAL, HELPER, helper)  # before the device: the first wins
-    FakeAndroid(fake_adb, SERIAL, SCREENS, start="main", clipboard=True, transport_id=7)
+    clip_android(fake_adb, helper)
     return pinned(fake_adb), helper
 
 
@@ -289,7 +303,7 @@ def closed(stream: ExecStream) -> bool:
     return stream._sock.fileno() == -1
 
 
-def at_proof(android: FakeAndroid, number: int, action: Callable[[], object]) -> None:
+def at_proof(android: ClipAndroid, number: int, action: Callable[[], object]) -> None:
     """Run `action` when the device is asked who it is for the `number`th time
     from now, before it answers."""
     asked: list[str] = []
@@ -301,18 +315,6 @@ def at_proof(android: FakeAndroid, number: int, action: Callable[[], object]) ->
         return android._identity()
 
     android.override(IDENTITY, answer)
-
-
-def at_push(
-    fake_adb: FakeAdbServer, android: FakeAndroid, action: Callable[[], object]
-) -> None:
-    """Run `action` when the device has received the helper's file."""
-
-    def receive(path: str, mode: int, data: bytes) -> None:
-        android._receive_file(path, mode, data)
-        action()
-
-    fake_adb.allow_sync(SERIAL, receive)
 
 
 def failure(step: str, reason: str, **more: object) -> dict[str, object]:
@@ -328,7 +330,7 @@ def failure(step: str, reason: str, **more: object) -> dict[str, object]:
 # --- the good path ---
 
 
-def test_the_helper_is_pushed_started_and_spoken_to_in_this_order(
+def test_the_helper_is_placed_started_and_spoken_to_in_this_order(
     device, android, fake_adb
 ):
     stream, state = started(device)
@@ -337,30 +339,78 @@ def test_the_helper_is_pushed_started_and_spoken_to_in_this_order(
     device._clear_clip(stream, state)
     assert android.clipboard == ""
     assert fake_adb.requests == [
-        # the device is proven, then the helper's file is pushed
+        # the device is proven, then one command writes the helper's file and
+        # starts the helper
         "host:devices-l",
         "host:transport-id:7",
         f"shell:{IDENTITY}",
         "host:devices-l",
         "host:transport-id:7",
-        "sync:",
-        # the helper is started, then the device is proven before the text;
-        # the text and the clear byte are no requests
-        "host:devices-l",
-        "host:transport-id:7",
-        "exec:CLASSPATH=/data/local/tmp/uiprobe-clip.jar"
-        " app_process / uiprobe.ClipHelper",
+        f"exec:{COMMAND}",
+        # the device is proven again before the text; the file, the text and the
+        # clear byte are no requests
         "host:devices-l",
         "host:transport-id:7",
         f"shell:{IDENTITY}",
     ]
     assert android.clipboard_log == ["set", "cleared"]
+    assert fake_adb.pushes == []
 
 
-def test_the_pushed_file_is_the_pinned_jar(device, android, fake_adb):
-    started(device)
-    assert android.pushed == [(JAR, 0o100600, clipjar.pinned_jar())]
-    assert [push.mtime for push in fake_adb.pushes] == [0]
+def test_the_command_is_this_text_and_takes_the_size_of_the_pinned_jar():
+    assert clipboard.HELPER_COMMAND == COMMAND  # typed out in tests/clip_device.py
+    assert len(PINNED) == clipboard.HELPER_SIZE
+    assert f" count={len(PINNED)} " in COMMAND
+
+
+def test_the_bytes_before_the_text_are_exactly_the_pinned_jar(fake_adb):
+    helper = Helper(b"ok\n", WAIT, b"cleared\n")
+    android = clip_android(fake_adb, helper)
+    device = pinned(fake_adb)
+    stream, state = started(device)
+    device._set_clip(stream, TEXT, state)
+    device._clear_clip(stream, state)
+    device._release(state)
+    helper.join()
+    assert android.placed == [PINNED]
+    assert helper.input == TEXT.encode() + b"\nx"  # nothing between the two
+
+
+def test_the_text_goes_out_after_the_line_and_the_second_proof(device, monkeypatch):
+    # One list in the client's own order, which no delay of the device changes.
+    events: list[tuple[str, object]] = []
+    real_request = adb._send_request
+    real_send = ExecStream.send
+    real_read = ExecStream.read_line
+
+    def send_request(sock: socket.socket, request: str) -> str | None:
+        if not request.startswith("host:"):
+            events.append(("request", request))
+        return real_request(sock, request)
+
+    def send(self: ExecStream, data: bytes) -> None:
+        events.append(("send", data))
+        real_send(self, data)
+
+    def read_line(self: ExecStream, timeout: float | None = None) -> bytes | None:
+        line = real_read(self, timeout)
+        events.append(("read", line))
+        return line
+
+    monkeypatch.setattr(adb, "_send_request", send_request)
+    monkeypatch.setattr(ExecStream, "send", send)
+    monkeypatch.setattr(ExecStream, "read_line", read_line)
+    stream, state = started(device)
+    device._set_clip(stream, TEXT, state)
+    assert events == [
+        ("request", f"shell:{IDENTITY}"),
+        ("request", f"exec:{COMMAND}"),
+        ("send", PINNED),
+        ("read", b"uiprobe-placed"),
+        ("request", f"shell:{IDENTITY}"),
+        ("send", TEXT.encode() + b"\n"),
+        ("read", b"ok"),
+    ]
 
 
 def test_the_helper_gets_the_text_and_one_clear_byte_and_answers_that_byte(fake_adb):
@@ -377,7 +427,9 @@ def test_the_helper_gets_the_text_and_one_clear_byte_and_answers_that_byte(fake_
 
 
 def test_the_text_is_only_on_the_helpers_input(fake_adb):
-    device, helper = scripted(fake_adb, b"ok\n", WAIT, b"cleared\n")
+    helper = Helper(b"ok\n", WAIT, b"cleared\n")
+    android = clip_android(fake_adb, helper)
+    device = pinned(fake_adb)
     stream, state = started(device)
     device._set_clip(stream, TEXT, state)
     device._clear_clip(stream, state)
@@ -385,20 +437,20 @@ def test_the_text_is_only_on_the_helpers_input(fake_adb):
     helper.join()
     assert helper.input == TEXT.encode() + b"\nx"
     assert TEXT.encode() not in b"".join(fake_adb.wire)
-    assert len(fake_adb.pushes) == 1
-    for push in fake_adb.pushes:
-        assert TEXT.encode() not in push.data
+    assert fake_adb.pushes == []
+    assert len(android.placed) == 1
+    assert TEXT.encode() not in android.placed[0]
 
 
-def test_the_state_says_how_far_the_route_has_got(device, android, fake_adb):
+def test_the_state_says_how_far_the_route_has_got(device, android):
     state = new_state(device)
     seen = [("new", flags(state))]
 
     def note(where: str) -> Callable[[], None]:
         return lambda: seen.append((where, flags(state)))
 
-    at_proof(android, 1, note("proof before the push"))
-    at_push(fake_adb, android, note("push"))
+    at_proof(android, 1, note("proof before the command"))
+    android.placed_hook = note("file written")
     stream = device._start_helper(device._helper_jar(), state)
     note("started")()
     assert state.stream is stream
@@ -408,8 +460,8 @@ def test_the_state_says_how_far_the_route_has_got(device, android, fake_adb):
     note("cleared")()
     assert seen == [
         ("new", ("guard", False, False, False)),
-        ("proof before the push", ("push", False, False, False)),
-        ("push", ("push", True, False, False)),
+        ("proof before the command", ("push", False, False, False)),
+        ("file written", ("push", True, False, False)),
         ("started", ("set_clip", True, True, False)),
         ("set", ("set_clip", True, True, False)),
         ("cleared", ("clear", True, True, True)),
@@ -441,34 +493,174 @@ def test_helper_bytes_that_are_not_the_pinned_ones_are_refused_before_any_contac
     assert fake_adb.requests == []
 
 
-def test_other_bytes_are_refused_again_right_before_the_push(device, fake_adb):
+@pytest.mark.parametrize(
+    "data",
+    [b"not the helper", PINNED[:-1], PINNED + b"x", PINNED[:-1] + b"x", b""],
+    ids=["other", "shorter", "longer", "one byte differs", "empty"],
+)
+def test_other_bytes_are_refused_again_before_the_device_is_changed(
+    device, android, fake_adb, data
+):
+    state = new_state(device)
     with pytest.raises(ValueError, match="not the pinned one"):
-        device._start_helper(b"not the helper", new_state(device))
-    assert "sync:" not in fake_adb.requests
+        device._start_helper(data, state)
+    # Only the proof of the device went out.
+    services = [r for r in fake_adb.requests if not r.startswith("host:")]
+    assert services == [f"shell:{IDENTITY}"]
+    assert android.placed == []
+    assert state.stream is None
+    assert left_behind(state) == ({}, [])
 
 
 # --- a step that adb refuses ---
 
 
-def test_a_refused_push_leaves_the_push_begun_and_no_helper(device, fake_adb):
-    fake_adb.fail_pushes("Read-only file system")
+def test_a_refused_command_leaves_the_text_unsent(device, fake_adb):
+    fake_adb.fail_request(f"exec:{COMMAND}", "closed")
     state = new_state(device)
     with pytest.raises(AdbError):
         device._start_helper(device._helper_jar(), state)
     assert flags(state) == ("push", True, False, False)
     assert state.stream is None
-    assert f"exec:{HELPER}" not in fake_adb.requests
-    assert left_behind(state) == ({"jar_may_remain": True}, [JAR_NOTE])
+    assert left_behind(state) == (JAR_LEFT, [JAR_NOTE])
 
 
-def test_a_refused_start_of_the_helper_leaves_the_text_unsent(device, fake_adb):
-    fake_adb.fail_request(f"exec:{HELPER}", "closed")
-    state = new_state(device)
-    with pytest.raises(AdbError):
-        device._start_helper(device._helper_jar(), state)
-    assert flags(state) == ("set_clip", True, False, False)
+# --- the file is not confirmed as written ---
+
+
+def assert_no_text_went_out(
+    device: ClipDevice, android: ClipAndroid, state: _ClipState, sent: list[bytes]
+) -> None:
+    """After a start that failed before the line: only the jar was sent, the
+    release adds nothing, and the clean-up still works."""
+    assert flags(state) == ("push", True, False, False)
+    assert left_behind(state) == (JAR_LEFT, [JAR_NOTE])
+    stream = state.stream
+    assert stream is not None  # kept for the release
+    device._release(state)
+    assert closed(stream)
     assert state.stream is None
-    assert left_behind(state) == ({"jar_may_remain": True}, [JAR_NOTE])
+    assert state.cleared is False
+    assert sent == [PINNED]
+    assert android.ended.wait(5.0)
+    assert android.late_input == b""
+    assert android.clipboard is None
+    assert device._remove_helper() is True
+    assert JAR not in android._files
+
+
+@pytest.mark.parametrize("fault", ["not written", "ends", "resets"])
+def test_a_stream_that_ends_before_the_line_is_no_answer(
+    device, android, monkeypatch, fault: WriteFault
+):
+    android.write_fault = fault
+    sent = recorded_sends(monkeypatch)
+    state = new_state(device)
+    before = device.pin_epoch
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "no_answer")
+    assert caught.value.message == "the clipboard helper ended without answering"
+    assert device.pin_epoch > before
+    assert_no_text_went_out(device, android, state, sent)
+
+
+def test_a_device_that_does_not_say_the_line_is_a_timeout(device, android, monkeypatch):
+    monkeypatch.setattr(clipboard, "HELPER_WRITE_TIMEOUT", 0.1)
+    fake_clock(device, monkeypatch)  # a pause of the host is no passed deadline
+    android.write_fault = "silent"
+    sent = recorded_sends(monkeypatch)
+    waits = recorded_waits(monkeypatch)
+    state = new_state(device)
+    before = device.pin_epoch
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "helper_timeout")
+    assert caught.value.message == "the clipboard helper did not answer in time"
+    assert waits == [pytest.approx(0.1)]
+    assert device.pin_epoch > before
+    assert_no_text_went_out(device, android, state, sent)
+
+
+def test_the_line_is_not_waited_for_past_the_routes_end(device, android, monkeypatch):
+    clock = fake_clock(device, monkeypatch)
+    android.write_fault = "silent"
+    sent = recorded_sends(monkeypatch)
+    waits = recorded_waits(monkeypatch)
+    state = _ClipState(deadline=clock.now + 0.1)
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert waits == [pytest.approx(0.1)]
+    assert caught.value.details == failure("push", "helper_timeout")
+    assert_no_text_went_out(device, android, state, sent)
+
+
+def test_twenty_other_lines_before_the_line_are_ignored(device, android):
+    android.noise = b"SECRET noise\n" * 20
+    stream, state = started(device)
+    device._set_clip(stream, TEXT, state)
+    assert android.clipboard == TEXT
+
+
+def test_one_other_line_more_is_unexpected_output_and_is_not_shown(
+    device, android, monkeypatch
+):
+    android.noise = b"SECRET noise\n" * 21
+    sent = recorded_sends(monkeypatch)
+    state = new_state(device)
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "unexpected_output")
+    assert caught.value.message == "the clipboard helper printed unexpected output"
+    assert_no_text_went_out(device, android, state, sent)
+
+
+def test_an_error_line_before_the_line_stops_the_start_and_is_not_shown(
+    device, android, monkeypatch
+):
+    android.noise = b"error: java.lang.SecretException\n"
+    sent = recorded_sends(monkeypatch)
+    state = new_state(device)
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "helper_error", helper_error="other")
+    assert caught.value.message == "the clipboard helper reported an error"
+    assert_no_text_went_out(device, android, state, sent)
+
+
+@pytest.mark.parametrize(
+    "noise",
+    [b"uiprobe-placed?\n", b" uiprobe-placed\n", b"ok\n", b"UIPROBE-PLACED\n"],
+)
+def test_a_line_that_only_resembles_the_line_is_not_taken(device, android, noise):
+    android.noise = noise * 21  # the line itself comes one too late
+    with pytest.raises(InputFailedError) as caught:
+        started(device)
+    assert caught.value.details == failure("push", "unexpected_output")
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionResetError, ConnectionAbortedError, BrokenPipeError]
+)
+def test_a_jar_that_cannot_be_sent_is_no_answer(device, android, monkeypatch, error):
+    given: list[SendFails] = []
+    real = ExecStream.send
+
+    def send(self: ExecStream, data: bytes) -> None:
+        given.append(fail_sends(self, error("gone")))
+        real(self, data)
+
+    monkeypatch.setattr(ExecStream, "send", send)
+    state = new_state(device)
+    before = device.pin_epoch
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "no_answer")
+    assert device.pin_epoch > before
+    assert flags(state) == ("push", True, False, False)
+    device._release(state)
+    assert [stand_in.given for stand_in in given] == [[PINNED]]
+    assert android.placed == []
 
 
 # --- the device is proven again ---
@@ -489,7 +681,7 @@ def assert_device_changed(error: InputFailedError, step: str) -> None:
 
 
 @BOOT_IDS
-def test_another_boot_id_before_the_push_sends_nothing(
+def test_another_boot_id_before_the_command_sends_nothing(
     device, android, fake_adb, boot_id
 ):
     android.boot_id = boot_id
@@ -497,18 +689,15 @@ def test_another_boot_id_before_the_push_sends_nothing(
     with pytest.raises(InputFailedError) as caught:
         device._start_helper(device._helper_jar(), state)
     assert_device_changed(caught.value, "push")
-    assert "sync:" not in fake_adb.requests
-    assert f"exec:{HELPER}" not in fake_adb.requests
+    assert f"exec:{COMMAND}" not in fake_adb.requests
+    assert android.placed == []
     assert flags(state) == ("push", False, False, False)
 
 
 @BOOT_IDS
 def test_another_boot_id_before_the_text_sends_no_text(fake_adb, boot_id):
     helper = Helper(b"ok\n")
-    fake_adb.on_stream(SERIAL, HELPER, helper)
-    android = FakeAndroid(
-        fake_adb, SERIAL, SCREENS, start="main", clipboard=True, transport_id=7
-    )
+    android = clip_android(fake_adb, helper)
     device = pinned(fake_adb)
     at_proof(android, 2, lambda: setattr(android, "boot_id", boot_id))
     state = new_state(device)
@@ -526,7 +715,7 @@ def test_a_proof_that_adb_refuses_stops_the_route_too(device, android, fake_adb)
     state = new_state(device)
     with pytest.raises(AdbError):
         device._start_helper(device._helper_jar(), state)
-    assert "sync:" not in fake_adb.requests
+    assert f"exec:{COMMAND}" not in fake_adb.requests
     assert state.started is False
 
 
@@ -544,7 +733,7 @@ def assert_nothing_went_to_the_new_transport(requests: list[str]) -> None:
             assert after.startswith("host:") or after == ""
 
 
-def test_a_transport_renumbered_after_the_proof_is_refused_before_the_push(
+def test_a_transport_renumbered_after_the_proof_is_refused_before_the_command(
     device, android, fake_adb
 ):
     # The proof itself runs on transport 7; the next request sees the change.
@@ -553,36 +742,45 @@ def test_a_transport_renumbered_after_the_proof_is_refused_before_the_push(
     with pytest.raises(DeviceNotFoundError) as caught:
         device._start_helper(device._helper_jar(), state)
     assert caught.value.details["reason"] == "pin_not_proven"
-    assert "sync:" not in fake_adb.requests
     assert not any(request.startswith("exec:") for request in fake_adb.requests)
     assert_nothing_went_to_the_new_transport(fake_adb.requests)
-    assert android.pushed == []
+    assert android.placed == []
     assert state.sent is False
 
 
-def test_a_transport_renumbered_by_the_push_is_refused_before_the_helper_starts(
+def test_a_transport_renumbered_while_the_file_is_written_is_proven_anew(
     device, android, fake_adb
 ):
-    at_push(fake_adb, android, lambda: renumber(fake_adb))
+    # The stream stays the one it was; the proof before the text is made on the
+    # new number, and nothing but the read of the identity goes there.
+    android.placed_hook = lambda: renumber(fake_adb)
+    stream, state = started(device)
+    at = fake_adb.requests.index(f"exec:{COMMAND}")
+    after = set(fake_adb.requests[at + 1 :])
+    assert after == {"host:devices-l", "host:transport-id:8", f"shell:{IDENTITY}"}
+    device._set_clip(stream, TEXT, state)
+    assert android.clipboard == TEXT
+
+
+def test_another_device_on_a_new_transport_gets_no_text(
+    device, android, fake_adb, monkeypatch
+):
+    def replace() -> None:
+        renumber(fake_adb)
+        android.boot_id = NEW_BOOT
+
+    android.placed_hook = replace
+    sent = recorded_sends(monkeypatch)
     state = new_state(device)
-    with pytest.raises(DeviceNotFoundError) as caught:
+    with pytest.raises(InputFailedError) as caught:
         device._start_helper(device._helper_jar(), state)
-    assert caught.value.details["reason"] == "pin_not_proven"
-    assert not any(request.startswith("exec:") for request in fake_adb.requests)
-    assert fake_adb.requests.count("sync:") == 1
-    assert_nothing_went_to_the_new_transport(fake_adb.requests)
-    assert state.stream is None
-    assert state.sent is False
-    assert state.started is True
-    assert JAR in android._files
+    assert_device_changed(caught.value, "set_clip")
+    assert flags(state) == ("set_clip", True, False, False)
+    device._release(state)
+    assert sent == [PINNED]
+    # What is there now is not the pinned device: it gets no clean-up either.
+    assert device._remove_helper() is False
     assert left_behind(state) == (JAR_LEFT, [JAR_NOTE])
-    # The clean-up is the one request that follows a newly proven transport.
-    assert device._remove_helper() is True
-    assert fake_adb.requests[-2] == "host:transport-id:8"
-    assert fake_adb.requests[-1].startswith("shell:")
-    assert JAR not in android._files
-    state.jar_removed = True
-    assert left_behind(state) == ({}, [])
 
 
 # --- what the helper says ---
@@ -752,7 +950,7 @@ def test_another_adb_error_while_waiting_propagates_and_moves_the_pin_epoch(
         device._set_clip(stream, TEXT, state)
     assert device.pin_epoch > before
     assert_released_with_a_clear(device, stream, state)
-    assert sent == [TEXT.encode() + b"\n", b"x"]
+    assert sent == [PINNED, TEXT.encode() + b"\n", b"x"]
 
 
 def test_another_adb_error_while_sending_propagates_and_moves_the_pin_epoch(fake_adb):
@@ -834,13 +1032,15 @@ def recorded_waits(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
     return waits
 
 
-def test_the_helper_has_20_s_to_set_and_10_s_to_clear(device, monkeypatch):
+def test_the_device_has_10_s_to_write_20_s_to_set_and_10_s_to_clear(
+    device, monkeypatch
+):
     fake_clock(device, monkeypatch)
     waits = recorded_waits(monkeypatch)
     stream, state = started(device)
     device._set_clip(stream, TEXT, state)
     device._clear_clip(stream, state)
-    assert waits == [20.0, 10.0]
+    assert waits == [10.0, 20.0, 10.0]
 
 
 def test_the_helper_has_3_s_to_clear_when_it_is_released(device, monkeypatch):
@@ -849,7 +1049,7 @@ def test_the_helper_has_3_s_to_clear_when_it_is_released(device, monkeypatch):
     stream, state = started(device)
     device._set_clip(stream, TEXT, state)
     device._release(state)
-    assert waits == [20.0, 3.0]
+    assert waits == [10.0, 20.0, 3.0]
 
 
 # --- the route's deadline ---
@@ -866,7 +1066,7 @@ def test_nothing_is_sent_once_the_time_is_up(device, fake_adb, monkeypatch):
     assert state.started is False
 
 
-def test_a_slow_proof_does_not_carry_the_push_past_the_deadline(
+def test_a_slow_proof_does_not_carry_the_command_past_the_deadline(
     device, android, fake_adb, monkeypatch
 ):
     clock = fake_clock(device, monkeypatch)
@@ -874,43 +1074,41 @@ def test_a_slow_proof_does_not_carry_the_push_past_the_deadline(
     with pytest.raises(DeviceNotFoundError) as caught:
         device._start_helper(device._helper_jar(), new_state(device))
     assert caught.value.details["reason"] == "send_stopped"
-    assert "sync:" not in fake_adb.requests
+    assert f"exec:{COMMAND}" not in fake_adb.requests
 
 
-def test_a_slow_push_does_not_carry_the_start_past_the_deadline(
+def test_a_slow_write_does_not_carry_the_text_past_the_deadline(
     device, android, fake_adb, monkeypatch
 ):
     clock = fake_clock(device, monkeypatch)
-    at_push(fake_adb, android, lambda: setattr(clock, "now", clock.now + ROUTE))
+    android.placed_hook = lambda: setattr(clock, "now", clock.now + ROUTE)
     state = new_state(device)
     with pytest.raises(InputFailedError) as caught:
         device._start_helper(device._helper_jar(), state)
     assert caught.value.details == failure("set_clip", "deadline")
-    assert fake_adb.requests[-1] == "sync:"
+    assert fake_adb.requests[-1] == f"exec:{COMMAND}"  # no second proof either
+    assert state.sent is False
 
 
-def test_a_slow_connection_does_not_carry_the_start_past_the_deadline(
+def test_a_slow_connection_does_not_carry_the_command_past_the_deadline(
     device, android, fake_adb, monkeypatch
 ):
     clock = fake_clock(device, monkeypatch)
     late = [0.0]
     # Only the check on the connection sees the time the connection took.
     monkeypatch.setattr(pin, "_monotonic", lambda: clock.now + late[0])
-    at_push(fake_adb, android, lambda: late.append(late.pop() + ROUTE))
+    at_proof(android, 1, lambda: late.append(late.pop() + ROUTE))
     state = new_state(device)
     with pytest.raises(DeviceNotFoundError) as caught:
         device._start_helper(device._helper_jar(), state)
     assert caught.value.details["reason"] == "send_stopped"
-    assert f"exec:{HELPER}" not in fake_adb.requests
+    assert f"exec:{COMMAND}" not in fake_adb.requests
     assert state.sent is False
 
 
 def test_a_slow_proof_does_not_carry_the_text_past_the_deadline(fake_adb, monkeypatch):
     helper = Helper(b"ok\n")
-    fake_adb.on_stream(SERIAL, HELPER, helper)
-    android = FakeAndroid(
-        fake_adb, SERIAL, SCREENS, start="main", clipboard=True, transport_id=7
-    )
+    android = clip_android(fake_adb, helper)
     device = pinned(fake_adb)
     clock = fake_clock(device, monkeypatch)
     at_proof(android, 2, lambda: setattr(clock, "now", clock.now + ROUTE))
@@ -1024,7 +1222,7 @@ def test_each_change_is_checked_on_its_connection_right_before_it_is_sent(
     device._set_clip(stream, TEXT, state)
     device._release(state)
     assert device._remove_helper() is True
-    services = ["sync:", f"exec:{HELPER}", f"shell:{device._cleanup_command()}"]
+    services = [f"exec:{COMMAND}", f"shell:{device._cleanup_command()}"]
     checks = [at for at, event in enumerate(events) if event == ("check",)]
     selector = "host:transport-id:7"
     for at, service in zip(checks, services, strict=True):
@@ -1037,16 +1235,15 @@ def test_each_change_is_checked_on_its_connection_right_before_it_is_sent(
             ("check",),
             ("write", sock, service),
         ]
-    # None of the three went out a second time, unchecked.
+    # Neither of the two went out a second time, unchecked.
     written = [event[2] for event in events if event[0] == "write"]
-    assert [written.count(service) for service in services] == [1, 1, 1]
+    assert [written.count(service) for service in services] == [1, 1]
 
 
-@pytest.mark.parametrize(("number", "service"), [(1, "sync:"), (2, f"exec:{HELPER}")])
 def test_a_proof_lost_after_the_selection_stops_the_change(
-    device, fake_adb, monkeypatch, number, service
+    device, fake_adb, monkeypatch
 ):
-    # The removal, the third change, is in test_clipboard_cleanup.py.
+    # The removal, the second change, is in test_clipboard_cleanup.py.
     changes: list[int] = []
     real_send = adb._send_request
     real_guard = ClipDevice._dispatch_guard
@@ -1059,7 +1256,7 @@ def test_a_proof_lost_after_the_selection_stops_the_change(
 
     def send_request(sock: socket.socket, request: str) -> str | None:
         answer = real_send(sock, request)
-        if len(changes) == number and request.startswith("host:transport"):
+        if changes and request.startswith("host:transport"):
             device._epoch += 1
         return answer
 
@@ -1068,7 +1265,7 @@ def test_a_proof_lost_after_the_selection_stops_the_change(
     with pytest.raises(DeviceNotFoundError) as caught:
         started(device)
     assert caught.value.details["reason"] == "pin_not_proven"
-    assert service not in fake_adb.requests
+    assert f"exec:{COMMAND}" not in fake_adb.requests
     assert fake_adb.requests[-1] == "host:transport-id:7"
 
 
@@ -1245,7 +1442,7 @@ def test_a_set_that_fails_before_ok_still_has_the_text_cleared_if_it_can_be(
     assert state.sent is True
     device._release(state)
     helper.join()
-    assert sent == [TEXT.encode() + b"\n", b"x"]
+    assert sent == [PINNED, TEXT.encode() + b"\n", b"x"]
     assert state.cleared is cleared
     assert state.stream is None
     assert closed(stream)
@@ -1320,7 +1517,7 @@ def test_a_second_release_sends_and_claims_nothing(fake_adb, monkeypatch):
     device._set_clip(stream, TEXT, state)
     device._release(state)
     after = (list(sends), list(closes), list(direct), device.pin_epoch)
-    assert after[0] == [TEXT.encode() + b"\n", b"x"]
+    assert after[0] == [PINNED, TEXT.encode() + b"\n", b"x"]
     assert after[1] == [stream]
     assert after[2] == after[0]
     device._release(state)
@@ -1361,7 +1558,7 @@ def test_a_release_clears_again_after_a_clear_that_failed(
     assert state.cleared is False
     device._release(state)
     helper.join()
-    assert sent == [TEXT.encode() + b"\n", b"x", b"x"]
+    assert sent == [PINNED, TEXT.encode() + b"\n", b"x", b"x"]
     assert closed(stream)
     assert state.stream is None
     assert state.cleared is cleared
@@ -1388,7 +1585,7 @@ def test_a_release_clears_again_after_a_clear_that_failed(
         (True, True, True, CLEARED, []),
     ],
 )
-def test_what_may_remain_once_the_push_began(
+def test_what_may_remain_once_the_command_began(
     sent, cleared, jar_removed, details, notes
 ):
     state = _ClipState(
@@ -1402,8 +1599,119 @@ def test_what_may_remain_once_the_push_began(
 @pytest.mark.parametrize("jar_removed", [False, True])
 @pytest.mark.parametrize("cleared", [False, True])
 @pytest.mark.parametrize("sent", [False, True])
-def test_nothing_remains_when_the_push_never_began(sent, cleared, jar_removed):
+def test_nothing_remains_when_the_command_never_began(sent, cleared, jar_removed):
     state = _ClipState(sent=sent, cleared=cleared, jar_removed=jar_removed)
     given: dict[str, object] = {"step": "push"}
     assert ClipDevice._left_behind(state, given) == []
     assert given == {"step": "push"}
+
+
+# --- the command in a real shell ---
+
+
+REAL_SHELL = pytest.mark.skipif(sys.platform == "win32", reason="runs /bin/sh")
+
+
+def run_in_sh(
+    shell: LocalShell, path: Path, *, removes: bool = True
+) -> tuple[list[bytes], bytes | None]:
+    """Run the command with ``/bin/sh -c`` for a file at `path`, with the jar and
+    the text on its input; return the lines it printed and what was left of the
+    input for the helper (None when it was not started).
+
+    Only the path of the file differs from the command that a device gets. The
+    programs it can find are links to the real ``dd``, ``rm`` and ``cat``, and an
+    ``app_process`` that notes how it was called and copies its input. With
+    `removes` False, ``rm`` does nothing and says that all is well.
+    """
+    directory = shell.directory
+    rest = directory.parent / "rest"
+    programs = ["dd", "cat", *(["rm"] if removes else [])]
+    for name in programs:
+        program = shutil.which(name, path="/usr/bin:/bin")
+        assert program is not None, name
+        (directory / name).symlink_to(program)
+    stand_ins = {
+        "app_process": 'printf \'[%s]\' "$CLASSPATH" "$@"; echo\n'
+        f"cat > {shlex.quote(str(rest))}\n"
+    }
+    if not removes:
+        stand_ins["rm"] = "exit 0\n"
+    for name, body in stand_ins.items():
+        (directory / name).write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        (directory / name).chmod(0o755)
+    assert clipboard.HELPER_COMMAND == COMMAND  # only the checked text runs
+    assert COMMAND.count(JAR) == 3
+    done = subprocess.run(
+        shell.allow(COMMAND.replace(JAR, shlex.quote(str(path)))),
+        env={"PATH": str(directory)},
+        input=PINNED + TEXT.encode() + b"\nx",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,  # as in the raw ``exec:`` service
+        check=False,
+        timeout=30,
+        umask=0o022,
+    )
+    return done.stdout.splitlines(), rest.read_bytes() if rest.exists() else None
+
+
+@REAL_SHELL
+@pytest.mark.parametrize("before", ["nothing", "a file", "a link", "a dangling link"])
+def test_the_command_writes_a_new_file_that_only_its_owner_can_open(
+    local_sh, tmp_path, before
+):
+    path = tmp_path / "clip.jar"
+    target = tmp_path / "target"
+    if before == "a file":
+        path.write_bytes(b"old" * 2000)  # longer than the jar
+        path.chmod(0o666)
+    elif before != "nothing":
+        path.symlink_to(target)
+    if before == "a link":
+        target.write_bytes(b"target")
+        target.chmod(0o666)
+    printed, rest = run_in_sh(local_sh, path)
+    assert printed == [
+        b"uiprobe-placed",
+        f"[{path}][/][uiprobe.ClipHelper]".encode(),
+    ]
+    assert rest == TEXT.encode() + b"\nx"  # every byte after the jar
+    assert not path.is_symlink()
+    assert path.read_bytes() == PINNED
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if before == "a link":
+        assert target.read_bytes() == b"target"
+        assert stat.S_IMODE(target.stat().st_mode) == 0o666
+    else:
+        assert not target.exists()
+
+
+@REAL_SHELL
+def test_the_command_starts_nothing_when_a_folder_is_in_the_way(local_sh, tmp_path):
+    path = tmp_path / "clip.jar"
+    path.mkdir()
+    printed, rest = run_in_sh(local_sh, path)
+    assert b"uiprobe-placed" not in printed
+    assert rest is None
+    assert list(path.iterdir()) == []
+
+
+@REAL_SHELL
+@pytest.mark.parametrize("there", ["a file", "a link", "a dangling link"])
+def test_the_command_writes_into_nothing_that_is_still_there(local_sh, tmp_path, there):
+    # As if it came back right after the removal.
+    path = tmp_path / "clip.jar"
+    target = tmp_path / "target"
+    if there == "a file":
+        path.write_bytes(b"old")
+    else:
+        path.symlink_to(target)
+    if there == "a link":
+        target.write_bytes(b"old")
+    printed, rest = run_in_sh(local_sh, path, removes=False)
+    assert b"uiprobe-placed" not in printed
+    assert rest is None
+    if there == "a dangling link":
+        assert not target.exists()
+    else:
+        assert path.read_bytes() == b"old"
