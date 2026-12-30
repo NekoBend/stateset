@@ -57,7 +57,7 @@ lists it ([how to list them](docs/safety.md#real-devices-and-test-accounts)).
 
 ## Examples
 
-Restart an app that is slow to start, with a `--timeout` above the default of 10
+Restart an app that is slow to start, with a `--timeout` above the default of 10 seconds
 ([what it covers](docs/commands.md#launching-an-app)):
 
 ```sh

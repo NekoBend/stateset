@@ -20,7 +20,7 @@ Older versions of uiprobe contained stateset. Two copies of one package in one e
 
 A uiprobe that was installed with `uv tool install` is in an environment of its own, so its files are safe. An older one also offers a command `stateset`, its own older copy: remove it first (`uv tool uninstall uiprobe`), then install stateset. When you install uiprobe again, take a version that does not offer the command `stateset` any more. A uiprobe tool without that command can stay.
 
-If both are in one environment already, [When packages were mixed](https://github.com/NekoBend/uiprobe#when-packages-were-mixed) says how to repair it.
+If both are in one environment already, [When packages were mixed](https://github.com/NekoBend/uiprobe/blob/main/docs/upgrading.md#when-packages-were-mixed) says how to repair it.
 
 ## Dependencies
 
