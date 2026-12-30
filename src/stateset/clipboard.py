@@ -28,6 +28,29 @@ OAT_DIRECTORY: Final = "/data/local/tmp/oat"
 """Where ART may leave the compiled copies of the jar (``<abi>/uiprobe-clip.odex``,
 ``.vdex`` and ``.art``) on some Android versions."""
 
+# The compiled copies of the jar that app_process may leave: only the three files
+# by name, in each real (not linked) abi folder directly under a real oat folder.
+# No folder is removed (an empty one stays: stateset cannot tell that it made it),
+# and nothing is removed recursively. A link (the oat folder itself or any entry
+# under it is checked with -L before -d), a folder that cannot be read, searched or
+# listed, a failed `rm`, or a file still there, counts as left: `$left` is 0 only
+# when all of them are gone.
+_REMOVE_COMPILED: Final = (
+    f"left=0; if [ -L {OAT_DIRECTORY} ]; then left=1;"
+    f" elif [ -d {OAT_DIRECTORY} ]; then"
+    f" if [ ! -r {OAT_DIRECTORY} ] || [ ! -x {OAT_DIRECTORY} ]"
+    f" || ! ls {OAT_DIRECTORY} >/dev/null 2>&1; then left=1; else"
+    f" for d in {OAT_DIRECTORY}/*; do"
+    ' if [ -L "$d" ]; then left=1;'
+    ' elif [ -d "$d" ]; then'
+    ' if [ ! -r "$d" ] || [ ! -x "$d" ] || ! ls "$d" >/dev/null 2>&1;'
+    " then left=1; else"
+    " for n in odex vdex art; do"
+    ' rm -f "$d/uiprobe-clip.$n" || left=1;'
+    ' if [ -e "$d/uiprobe-clip.$n" ]; then left=1; fi; done;'
+    " fi; fi; done; fi; fi;"
+)
+
 HELPER_SIZE: Final = 2990
 """The size of the pinned jar in bytes: how much of its input the command below
 takes for the file. What follows is the helper's."""
@@ -36,8 +59,7 @@ PLACED: Final = "uiprobe-placed"
 """The line the command below prints when the file is written."""
 
 HELPER_COMMAND: Final = (
-    f"(umask 077; set -C; rm -f {DEVICE_JAR} {OAT_DIRECTORY}/*/uiprobe-clip.odex"
-    f" {OAT_DIRECTORY}/*/uiprobe-clip.vdex {OAT_DIRECTORY}/*/uiprobe-clip.art"
+    f"(umask 077; set -C; {_REMOVE_COMPILED} [ $left = 0 ] && rm -f {DEVICE_JAR}"
     f" && dd bs=1 count={HELPER_SIZE} 2>/dev/null >{DEVICE_JAR})"
     f" && echo {PLACED}"
     f" && CLASSPATH={DEVICE_JAR} exec app_process / uiprobe.ClipHelper"
@@ -47,8 +69,8 @@ HELPER_COMMAND: Final = (
 Its input is the jar, then the text. The file is always a new one (``set -C``: an
 existing file or link is never written into) that only its owner can open, and the
 same command starts it. Compiled copies of an earlier run go first, so that none
-of them is used. ``dd`` reads one byte at a time, so it takes nothing of what
-comes after the jar."""
+of them is used; when one may be left, nothing is written or started. ``dd``
+reads one byte at a time, so it takes nothing of what comes after the jar."""
 
 HELPER_WRITE_TIMEOUT: Final = 10.0
 """Seconds of silence allowed while the device writes the helper's file."""
@@ -397,27 +419,8 @@ class _ClipboardSetMixin(_StateSetState):
             f"{shlex.quote(pinned.boot_id)} ]"
         )
         path = DEVICE_JAR
-        oat = OAT_DIRECTORY
-        # The compiled copies of the jar that app_process may leave: only the
-        # three files by name, in each real (not linked) abi folder directly
-        # under a real oat folder. No folder is removed (an empty one stays:
-        # uiprobe cannot tell that it made it), and nothing is removed
-        # recursively. A link (the oat folder itself or any entry under it is
-        # checked with -L before -d), a folder that cannot be read, searched
-        # or listed, a failed `rm`, or a file still there, counts as present.
         compiled = (
-            f"left=0; if [ -L {oat} ]; then left=1; elif [ -d {oat} ]; then"
-            f" if [ ! -r {oat} ] || [ ! -x {oat} ] || ! ls {oat} >/dev/null 2>&1;"
-            " then left=1; else"
-            f" for d in {oat}/*; do"
-            ' if [ -L "$d" ]; then left=1;'
-            ' elif [ -d "$d" ]; then'
-            ' if [ ! -r "$d" ] || [ ! -x "$d" ] || ! ls "$d" >/dev/null 2>&1;'
-            " then left=1; else"
-            " for n in odex vdex art; do"
-            ' rm -f "$d/uiprobe-clip.$n" || left=1;'
-            ' if [ -e "$d/uiprobe-clip.$n" ]; then left=1; fi; done;'
-            " fi; fi; done; fi; fi;"
+            f"{_REMOVE_COMPILED}"
             " if [ $left = 0 ]; then echo uiprobe-oat:gone;"
             " else echo uiprobe-oat:present; fi;"
         )

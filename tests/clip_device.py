@@ -27,10 +27,21 @@ PLACED = b"uiprobe-placed\n"
 # The whole command, typed out: no part of it is taken from stateset, so a change
 # of one character there is refused here.
 COMMAND = (
-    "(umask 077; set -C; rm -f /data/local/tmp/uiprobe-clip.jar"
-    " /data/local/tmp/oat/*/uiprobe-clip.odex"
-    " /data/local/tmp/oat/*/uiprobe-clip.vdex"
-    " /data/local/tmp/oat/*/uiprobe-clip.art"
+    "(umask 077; set -C;"
+    " left=0; if [ -L /data/local/tmp/oat ]; then left=1;"
+    " elif [ -d /data/local/tmp/oat ]; then"
+    " if [ ! -r /data/local/tmp/oat ] || [ ! -x /data/local/tmp/oat ]"
+    " || ! ls /data/local/tmp/oat >/dev/null 2>&1; then left=1; else"
+    " for d in /data/local/tmp/oat/*; do"
+    ' if [ -L "$d" ]; then left=1;'
+    ' elif [ -d "$d" ]; then'
+    ' if [ ! -r "$d" ] || [ ! -x "$d" ] || ! ls "$d" >/dev/null 2>&1;'
+    " then left=1; else"
+    " for n in odex vdex art; do"
+    ' rm -f "$d/uiprobe-clip.$n" || left=1;'
+    ' if [ -e "$d/uiprobe-clip.$n" ]; then left=1; fi; done;'
+    " fi; fi; done; fi; fi;"
+    " [ $left = 0 ] && rm -f /data/local/tmp/uiprobe-clip.jar"
     " && dd bs=1 count=2990 2>/dev/null >/data/local/tmp/uiprobe-clip.jar)"
     " && echo uiprobe-placed"
     " && CLASSPATH=/data/local/tmp/uiprobe-clip.jar"
@@ -118,13 +129,9 @@ class ClipAndroid(FakeAndroid):
 
     def _place(self, stream: Stream) -> bool:
         """Write the file and say so; False when the helper does not run."""
-        with self._lock:  # the compiled copies of an earlier run
-            self.oat -= {
-                file
-                for file in self.oat
-                if file.rsplit("/", 1)[-1]
-                in {"uiprobe-clip.odex", "uiprobe-clip.vdex", "uiprobe-clip.art"}
-            }
+        with self._lock:  # the compiled copies of an earlier run, as in the clean-up
+            if self._oat_markers() != b"uiprobe-oat:gone\n":
+                return False
         data = take(stream, JAR_SIZE // 2)
         fault = self.write_fault  # read here: a test may set it until it sends
         if fault not in ("ends", "resets"):

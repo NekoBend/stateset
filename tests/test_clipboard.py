@@ -10,6 +10,7 @@ test_clipboard_cleanup.py.
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import stat
@@ -363,6 +364,24 @@ def test_compiled_copies_of_an_earlier_run_go_before_the_helper_starts(device, a
     android.placed_hook = lambda: seen.append(set(android.oat))
     started(device)
     assert seen == [{"x86/other.odex"}]
+
+
+@pytest.mark.parametrize("why", ["oat_unlistable", "oat_linked", "oat_rm_denied"])
+def test_no_helper_starts_when_a_compiled_copy_may_be_left(
+    device, android, monkeypatch, why
+):
+    android.oat = {"x86/uiprobe-clip.odex"}
+    setattr(android, why, True)
+    sent = recorded_sends(monkeypatch)
+    state = new_state(device)
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "no_answer")
+    assert android.placed == []
+    assert android.helper_starts == 0
+    device._release(state)
+    assert sent == [PINNED]  # and no text
+    assert left_behind(state) == (JAR_LEFT, [JAR_NOTE])
 
 
 def test_the_command_is_this_text_and_takes_the_size_of_the_pinned_jar():
@@ -1633,15 +1652,15 @@ def run_in_sh(
     of the input for the helper (None when it was not started).
 
     Only the path of the file and the folder ``oat`` (here next to `path`) differ
-    from the command that a device gets. The
-    programs it can find are links to the real ``dd``, ``rm`` and ``cat``, and an
-    ``app_process`` that notes how it was called and copies its input. With
-    `removes` False, ``rm`` does nothing and says that all is well; with `writes`
-    False, ``dd`` writes a part of the file and fails.
+    from the command that a device gets. The programs it can find are links to the
+    real ``dd``, ``rm``, ``ls`` and ``cat``, and an ``app_process`` that notes how it
+    was called and copies its input. With `removes` False, ``rm`` does nothing and
+    says that all is well; with `writes` False, ``dd`` writes a part of the file and
+    fails.
     """
     directory = shell.directory
     rest = directory.parent / "rest"
-    programs = ["cat", *(["rm"] if removes else []), *(["dd"] if writes else [])]
+    programs = ["cat", "ls", *(["rm"] if removes else []), *(["dd"] if writes else [])]
     for name in programs:
         program = shutil.which(name, path="/usr/bin:/bin")
         assert program is not None, name
@@ -1659,11 +1678,11 @@ def run_in_sh(
         (directory / name).chmod(0o755)
     assert clipboard.HELPER_COMMAND == COMMAND  # only the checked text runs
     assert COMMAND.count(JAR) == 3
-    assert COMMAND.count("/data/local/tmp/oat/") == 3
     command = COMMAND.replace(JAR, shlex.quote(str(path)))
     command = command.replace(
-        "/data/local/tmp/oat/", f"{shlex.quote(str(path.parent))}/oat/"
+        "/data/local/tmp/oat", shlex.quote(str(path.parent / "oat"))
     )
+    assert "/data/local/tmp" not in command
     done = subprocess.run(
         shell.allow(command),
         env={"PATH": str(directory)},
@@ -1719,6 +1738,59 @@ def test_the_command_removes_the_compiled_copies_of_an_earlier_run(local_sh, tmp
     assert printed[0] == b"uiprobe-placed"
     assert rest == TEXT.encode() + b"\nx"
     assert [path.name for path in folder.iterdir()] == ["other.odex"]
+
+
+@REAL_SHELL
+@pytest.mark.parametrize("linked", ["oat", "oat/x86_64"])
+def test_the_command_follows_no_linked_folder_and_starts_nothing(
+    local_sh, tmp_path, linked
+):
+    target = tmp_path / "elsewhere"
+    folder = target / "x86_64" if linked == "oat" else target
+    folder.mkdir(parents=True)
+    (folder / "uiprobe-clip.odex").write_bytes(b"theirs")
+    link = tmp_path / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(target, target_is_directory=True)
+    path = tmp_path / "clip.jar"
+    printed, rest = run_in_sh(local_sh, path)
+    assert printed == []
+    assert rest is None
+    assert not path.exists()
+    assert (folder / "uiprobe-clip.odex").read_bytes() == b"theirs"
+
+
+@REAL_SHELL
+@pytest.mark.parametrize("closed_folder", ["oat", "oat/x86_64"])
+@pytest.mark.parametrize("mode", [0o300, 0o600], ids=["not listed", "not searched"])
+def test_the_command_starts_nothing_when_a_folder_cannot_be_looked_into(
+    local_sh, tmp_path, closed_folder, mode
+):
+    copy = tmp_path / "oat" / "x86_64" / "uiprobe-clip.odex"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"old")
+    folder = tmp_path / closed_folder
+    folder.chmod(mode)
+    try:
+        if os.access(folder, os.R_OK | os.X_OK):
+            pytest.skip("this user can look into every folder")
+        printed, rest = run_in_sh(local_sh, tmp_path / "clip.jar")
+    finally:
+        folder.chmod(0o700)
+    assert b"uiprobe-placed" not in printed
+    assert rest is None
+    assert not (tmp_path / "clip.jar").exists()
+
+
+@REAL_SHELL
+def test_the_command_starts_nothing_when_a_compiled_copy_stays(local_sh, tmp_path):
+    copy = tmp_path / "oat" / "x86_64" / "uiprobe-clip.odex"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"old")
+    printed, rest = run_in_sh(local_sh, tmp_path / "clip.jar", removes=False)
+    assert printed == []
+    assert rest is None
+    assert not (tmp_path / "clip.jar").exists()
 
 
 @REAL_SHELL
