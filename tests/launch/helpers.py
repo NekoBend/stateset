@@ -108,7 +108,7 @@ class Clock:
 def sent(fake_adb: FakeAdbServer, start: int = 0) -> list[str]:
     """The shell commands received after the first `start`, without the reads
     of the screen and the device (the launcher activity read stays)."""
-    reads = ("dumpsys", "getprop", "wm size", "uiautomator", "rm ", "cat ")
+    reads = ("dumpsys", "getprop", "wm size", "mkdir ", "rm ", "cat ")
     return [c for _, _, c in fake_adb.commands[start:] if not c.startswith(reads)]
 
 
