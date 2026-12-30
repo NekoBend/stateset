@@ -1645,6 +1645,7 @@ def run_in_sh(
     *,
     removes: bool = True,
     writes: bool = True,
+    chmod: str | None = None,
     given: bytes = PINNED + TEXT.encode() + b"\nx",
 ) -> tuple[list[bytes], bytes | None]:
     """Run the command with ``/bin/sh -c`` for a file at `path`, with `given` (the
@@ -1653,14 +1654,20 @@ def run_in_sh(
 
     Only the path of the file and the folder ``oat`` (here next to `path`) differ
     from the command that a device gets. The programs it can find are links to the
-    real ``dd``, ``rm``, ``ls`` and ``cat``, and an ``app_process`` that notes how it
-    was called and copies its input. With `removes` False, ``rm`` does nothing and
-    says that all is well; with `writes` False, ``dd`` writes a part of the file and
-    fails.
+    real ``dd``, ``rm``, ``ls``, ``chmod`` and ``cat``, and an ``app_process`` that
+    notes how it was called and copies its input. With `removes` False, ``rm`` does
+    nothing and says that all is well; with `writes` False, ``dd`` writes a part of
+    the file and fails; `chmod`, when given, is the text of a stand-in for ``chmod``.
     """
     directory = shell.directory
     rest = directory.parent / "rest"
-    programs = ["cat", "ls", *(["rm"] if removes else []), *(["dd"] if writes else [])]
+    programs = [
+        "cat",
+        "ls",
+        *(["chmod"] if chmod is None else []),
+        *(["rm"] if removes else []),
+        *(["dd"] if writes else []),
+    ]
     for name in programs:
         program = shutil.which(name, path="/usr/bin:/bin")
         assert program is not None, name
@@ -1671,6 +1678,8 @@ def run_in_sh(
     }
     if not removes:
         stand_ins["rm"] = "exit 0\n"
+    if chmod is not None:
+        stand_ins["chmod"] = chmod
     if not writes:
         stand_ins["dd"] = "echo part; exit 1\n"
     for name, body in stand_ins.items():
@@ -1780,6 +1789,55 @@ def test_the_command_starts_nothing_when_a_folder_cannot_be_looked_into(
     assert b"uiprobe-placed" not in printed
     assert rest is None
     assert not (tmp_path / "clip.jar").exists()
+
+
+@REAL_SHELL
+def test_the_command_closes_the_folders_of_the_copies_to_others(local_sh, tmp_path):
+    folder = tmp_path / "oat" / "x86_64"
+    folder.mkdir(parents=True)
+    (folder / "uiprobe-clip.odex").write_bytes(b"old")
+    for each in (folder, folder.parent):
+        each.chmod(0o777)
+    printed, _ = run_in_sh(local_sh, tmp_path / "clip.jar")
+    assert printed[0] == b"uiprobe-placed"
+    assert list(folder.iterdir()) == []
+    for each in (folder, folder.parent):
+        assert stat.S_IMODE(each.stat().st_mode) == 0o755
+
+
+@REAL_SHELL
+def test_the_folder_oat_is_closed_before_it_is_listed(local_sh, tmp_path):
+    # As if another program added a folder at the last moment: the stand-in for
+    # ``chmod`` does so once, when it is called for ``oat``.
+    oat = tmp_path / "oat"
+    oat.mkdir()
+    noted = tmp_path / "noted"
+    late = oat / "late"
+    run_in_sh(
+        local_sh,
+        tmp_path / "clip.jar",
+        chmod=f'echo "$2" >> {shlex.quote(str(noted))}\n'
+        f"[ -d {shlex.quote(str(late))} ] || /bin/mkdir {shlex.quote(str(late))}\n",
+    )
+    assert noted.read_text(encoding="utf-8").splitlines() == [str(oat), str(late)]
+
+
+@REAL_SHELL
+def test_the_command_starts_nothing_when_a_folder_cannot_be_closed(local_sh, tmp_path):
+    folder = tmp_path / "oat" / "x86_64"
+    folder.mkdir(parents=True)
+    path = tmp_path / "clip.jar"
+    printed, rest = run_in_sh(local_sh, path, chmod="exit 1\n")
+    assert printed == []
+    assert rest is None
+    assert not path.exists()
+
+
+@REAL_SHELL
+def test_what_the_helper_makes_is_closed_to_others(local_sh, tmp_path):
+    run_in_sh(local_sh, tmp_path / "clip.jar")
+    # The stand-in for the helper wrote this file.
+    assert stat.S_IMODE((tmp_path / "rest").stat().st_mode) == 0o600
 
 
 @REAL_SHELL
