@@ -41,8 +41,9 @@ def _odd_code(line: str) -> bool:
     lead = line[: len(line) - len(text)]
     return (
         "``" in line
-        or "\\`" in line  # an escaped backtick opens no span
         or line.count("`") % 2 == 1
+        # An escaped backtick opens no span. In a span a backslash is plain text.
+        or any(line[: span.start()].endswith("\\") for span in SPAN.finditer(line))
         or (text != "" and ("    " in lead or "\t" in lead))
     )
 
@@ -207,9 +208,18 @@ def test_a_span_over_two_lines_is_refused(tmp_path: Path) -> None:
 
 def test_an_escaped_backtick_is_refused(tmp_path: Path) -> None:
     page = tmp_path / "page.md"
-    line = "Type \\`, run `echo` ([1](page.md)), then type \\`."
-    page.write_text(f"{line}\n", encoding="utf-8")
-    assert line in broken_links(page)
+    for text in (
+        "Type \\`, run `echo` ([1](page.md)), then type \\`.",
+        "Type \\`, run `echo\nhello` ([1](#gone)), then type \\`.",
+    ):
+        page.write_text(f"{text}\n", encoding="utf-8")
+        assert text.split("\n")[0] in broken_links(page), text
+
+
+def test_a_backslash_in_a_span_is_text(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("The folder `C:\\` and `a\\b` ([1](#gone)).\n", encoding="utf-8")
+    assert broken_links(page) == ["#gone"]
 
 
 @pytest.mark.parametrize("indent", ["    ", "\t", "      ", "  \t", ">     ", "> \t"])
