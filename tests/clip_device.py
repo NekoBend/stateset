@@ -28,6 +28,9 @@ PLACED = b"uiprobe-placed\n"
 # of one character there is refused here.
 COMMAND = (
     "(umask 077; set -C; rm -f /data/local/tmp/uiprobe-clip.jar"
+    " /data/local/tmp/oat/*/uiprobe-clip.odex"
+    " /data/local/tmp/oat/*/uiprobe-clip.vdex"
+    " /data/local/tmp/oat/*/uiprobe-clip.art"
     " && dd bs=1 count=2990 2>/dev/null >/data/local/tmp/uiprobe-clip.jar)"
     " && echo uiprobe-placed"
     " && CLASSPATH=/data/local/tmp/uiprobe-clip.jar"
@@ -114,7 +117,14 @@ class ClipAndroid(FakeAndroid):
             self.ended.set()
 
     def _place(self, stream: Stream) -> bool:
-        """Write the file and say so; False when the helper is not started."""
+        """Write the file and say so; False when the helper does not run."""
+        with self._lock:  # the compiled copies of an earlier run
+            self.oat -= {
+                file
+                for file in self.oat
+                if file.rsplit("/", 1)[-1]
+                in {"uiprobe-clip.odex", "uiprobe-clip.vdex", "uiprobe-clip.art"}
+            }
         data = take(stream, JAR_SIZE // 2)
         fault = self.write_fault  # read here: a test may set it until it sends
         if fault not in ("ends", "resets"):
@@ -125,7 +135,13 @@ class ClipAndroid(FakeAndroid):
             self._files[JAR] = data
         if fault == "resets":
             stream.abort()
+        if fault in ("ends", "resets"):
+            return False
         if len(data) < JAR_SIZE:
+            # The input ended. That is no failure for ``dd``: the line comes, and
+            # the helper is started on a file that cannot be loaded.
+            with contextlib.suppress(ConnectionError):
+                stream.send(PLACED + b"Error: no such class: uiprobe.ClipHelper\n")
             return False
         self.placed.append(data)
         if self.placed_hook is not None:

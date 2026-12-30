@@ -36,7 +36,8 @@ PLACED: Final = "uiprobe-placed"
 """The line the command below prints when the file is written."""
 
 HELPER_COMMAND: Final = (
-    f"(umask 077; set -C; rm -f {DEVICE_JAR}"
+    f"(umask 077; set -C; rm -f {DEVICE_JAR} {OAT_DIRECTORY}/*/uiprobe-clip.odex"
+    f" {OAT_DIRECTORY}/*/uiprobe-clip.vdex {OAT_DIRECTORY}/*/uiprobe-clip.art"
     f" && dd bs=1 count={HELPER_SIZE} 2>/dev/null >{DEVICE_JAR})"
     f" && echo {PLACED}"
     f" && CLASSPATH={DEVICE_JAR} exec app_process / uiprobe.ClipHelper"
@@ -45,8 +46,9 @@ HELPER_COMMAND: Final = (
 
 Its input is the jar, then the text. The file is always a new one (``set -C``: an
 existing file or link is never written into) that only its owner can open, and the
-same command starts it. ``dd`` reads one byte at a time, so it takes nothing of
-what comes after the jar."""
+same command starts it. Compiled copies of an earlier run go first, so that none
+of them is used. ``dd`` reads one byte at a time, so it takes nothing of what
+comes after the jar."""
 
 HELPER_WRITE_TIMEOUT: Final = 10.0
 """Seconds of silence allowed while the device writes the helper's file."""

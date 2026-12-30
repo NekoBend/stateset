@@ -357,6 +357,14 @@ def test_the_helper_is_placed_started_and_spoken_to_in_this_order(
     assert fake_adb.pushes == []
 
 
+def test_compiled_copies_of_an_earlier_run_go_before_the_helper_starts(device, android):
+    android.oat = {"x86/uiprobe-clip.odex", "x86/uiprobe-clip.art", "x86/other.odex"}
+    seen: list[set[str]] = []
+    android.placed_hook = lambda: seen.append(set(android.oat))
+    started(device)
+    assert seen == [{"x86/other.odex"}]
+
+
 def test_the_command_is_this_text_and_takes_the_size_of_the_pinned_jar():
     assert clipboard.HELPER_COMMAND == COMMAND  # typed out in tests/clip_device.py
     assert len(PINNED) == clipboard.HELPER_SIZE
@@ -1613,20 +1621,27 @@ REAL_SHELL = pytest.mark.skipif(sys.platform == "win32", reason="runs /bin/sh")
 
 
 def run_in_sh(
-    shell: LocalShell, path: Path, *, removes: bool = True
+    shell: LocalShell,
+    path: Path,
+    *,
+    removes: bool = True,
+    writes: bool = True,
+    given: bytes = PINNED + TEXT.encode() + b"\nx",
 ) -> tuple[list[bytes], bytes | None]:
-    """Run the command with ``/bin/sh -c`` for a file at `path`, with the jar and
-    the text on its input; return the lines it printed and what was left of the
-    input for the helper (None when it was not started).
+    """Run the command with ``/bin/sh -c`` for a file at `path`, with `given` (the
+    jar and the text) on its input; return the lines it printed and what was left
+    of the input for the helper (None when it was not started).
 
-    Only the path of the file differs from the command that a device gets. The
+    Only the path of the file and the folder ``oat`` (here next to `path`) differ
+    from the command that a device gets. The
     programs it can find are links to the real ``dd``, ``rm`` and ``cat``, and an
     ``app_process`` that notes how it was called and copies its input. With
-    `removes` False, ``rm`` does nothing and says that all is well.
+    `removes` False, ``rm`` does nothing and says that all is well; with `writes`
+    False, ``dd`` writes a part of the file and fails.
     """
     directory = shell.directory
     rest = directory.parent / "rest"
-    programs = ["dd", "cat", *(["rm"] if removes else [])]
+    programs = ["cat", *(["rm"] if removes else []), *(["dd"] if writes else [])]
     for name in programs:
         program = shutil.which(name, path="/usr/bin:/bin")
         assert program is not None, name
@@ -1637,15 +1652,22 @@ def run_in_sh(
     }
     if not removes:
         stand_ins["rm"] = "exit 0\n"
+    if not writes:
+        stand_ins["dd"] = "echo part; exit 1\n"
     for name, body in stand_ins.items():
         (directory / name).write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
         (directory / name).chmod(0o755)
     assert clipboard.HELPER_COMMAND == COMMAND  # only the checked text runs
     assert COMMAND.count(JAR) == 3
+    assert COMMAND.count("/data/local/tmp/oat/") == 3
+    command = COMMAND.replace(JAR, shlex.quote(str(path)))
+    command = command.replace(
+        "/data/local/tmp/oat/", f"{shlex.quote(str(path.parent))}/oat/"
+    )
     done = subprocess.run(
-        shell.allow(COMMAND.replace(JAR, shlex.quote(str(path)))),
+        shell.allow(command),
         env={"PATH": str(directory)},
-        input=PINNED + TEXT.encode() + b"\nx",
+        input=given,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,  # as in the raw ``exec:`` service
         check=False,
@@ -1684,6 +1706,39 @@ def test_the_command_writes_a_new_file_that_only_its_owner_can_open(
         assert stat.S_IMODE(target.stat().st_mode) == 0o666
     else:
         assert not target.exists()
+
+
+@REAL_SHELL
+def test_the_command_removes_the_compiled_copies_of_an_earlier_run(local_sh, tmp_path):
+    folder = tmp_path / "oat" / "x86_64"
+    folder.mkdir(parents=True)
+    names = ["uiprobe-clip.odex", "uiprobe-clip.vdex", "uiprobe-clip.art", "other.odex"]
+    for name in names:
+        (folder / name).write_bytes(b"old")
+    printed, rest = run_in_sh(local_sh, tmp_path / "clip.jar")
+    assert printed[0] == b"uiprobe-placed"
+    assert rest == TEXT.encode() + b"\nx"
+    assert [path.name for path in folder.iterdir()] == ["other.odex"]
+
+
+@REAL_SHELL
+def test_the_command_starts_nothing_when_the_file_cannot_be_written(local_sh, tmp_path):
+    path = tmp_path / "clip.jar"
+    printed, rest = run_in_sh(local_sh, path, writes=False)
+    assert printed == []
+    assert rest is None
+    assert path.read_bytes() == b"part\n"  # the clean-up removes it
+
+
+@REAL_SHELL
+def test_an_input_that_ends_early_is_no_failure_for_the_command(local_sh, tmp_path):
+    # Nothing is left for the helper then. stateset sends the whole jar and keeps
+    # the input open, so this needs a connection that broke.
+    path = tmp_path / "clip.jar"
+    printed, rest = run_in_sh(local_sh, path, given=PINNED[:-1])
+    assert printed[0] == b"uiprobe-placed"
+    assert rest == b""
+    assert path.read_bytes() == PINNED[:-1]
 
 
 @REAL_SHELL

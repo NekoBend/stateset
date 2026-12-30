@@ -97,9 +97,15 @@ def test_the_helper_of_a_test_gets_every_byte_after_the_file(fake_adb, client):
     assert rest == [b"", b"one"]
 
 
-def test_an_input_that_ends_early_places_nothing_and_prints_nothing(android, stream):
+def test_an_input_that_ends_early_runs_no_helper(android, stream):
+    # As in a real shell (tests/test_clipboard.py): the end of the input is no
+    # failure of the command, but what it wrote cannot be loaded.
     stream.send(FILE[:-1])
     stream._sock.shutdown(socket.SHUT_WR)
+    assert stream.read_line(5.0) == WORD
+    line = stream.read_line(5.0)
+    assert line is not None
+    assert line.startswith(b"Error: ")
     assert stream.read_line(5.0) is None
     assert android.placed == []
     assert android.helper_starts == 0
