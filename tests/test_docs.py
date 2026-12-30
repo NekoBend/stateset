@@ -35,9 +35,29 @@ REFERENCE = re.compile(r"\]\[|\[[^\]]+\]:")
 SPAN = re.compile(r"`[^`\n]+`")
 
 
+def _escaped(line: str, place: int) -> bool:
+    """Whether the backtick at `place` is escaped, so that it opens no span: an odd
+    number of backslashes stands before it. (In a span a backslash is plain text.)"""
+    before = line[:place]
+    return (len(before) - len(before.rstrip("\\"))) % 2 == 1
+
+
+def _odd_code(line: str) -> bool:
+    """Whether a line of prose holds code that would not be told from its text."""
+    text = line.lstrip("> \t")
+    lead = line[: len(line) - len(text)]
+    return (
+        "``" in line
+        or line.count("`") % 2 == 1
+        or any(_escaped(line, span.start()) for span in SPAN.finditer(line))
+        or (text != "" and ("    " in lead or "\t" in lead))
+    )
+
+
 def split_page(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
     """Return the prose of `text`, its blocks of code as (language, text), and
-    each line with a fence or a pair of backticks of another form.
+    each line with code of another form: another fence, two backticks in a row, a
+    span that goes on in the next line, or a line that its indentation makes code.
 
     A fence of another form neither opens nor closes a block here.
     """
@@ -52,7 +72,7 @@ def split_page(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
         elif not language and line in {f"```{name}" for name in LANGUAGES}:
             language, body = line.removeprefix("```"), []
         else:
-            if "```" in line or "~~~" in line or (not language and "``" in line):
+            if "```" in line or "~~~" in line or (not language and _odd_code(line)):
                 other.append(line)
             (body if language else prose).append(line)
     if language:
@@ -183,6 +203,46 @@ def test_code_between_double_backticks_is_refused(tmp_path: Path) -> None:
     line = "Use ``a`` in [1](page.md) with ``b``."
     page.write_text(f"{line}\n", encoding="utf-8")
     assert line in broken_links(page)
+
+
+def test_a_span_over_two_lines_is_refused(tmp_path: Path) -> None:
+    # Its last backtick would pair with the first of the next span.
+    page = tmp_path / "page.md"
+    page.write_text("Run `uiprobe\ndevices` ([1](#gone)) or `adb`.\n", encoding="utf-8")
+    assert broken_links(page)[:2] == ["Run `uiprobe", "devices` ([1](#gone)) or `adb`."]
+
+
+def test_an_escaped_backtick_is_refused(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    for text in (
+        "Type \\`, run `echo` ([1](page.md)), then type \\`.",
+        "Type \\`, run `echo\nhello` ([1](#gone)), then type \\`.",
+    ):
+        page.write_text(f"{text}\n", encoding="utf-8")
+        assert text.split("\n")[0] in broken_links(page), text
+
+
+def test_a_backslash_in_a_span_is_text(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    for text in ("The folder `C:\\` and `a\\b`", "The file C:\\\\`NAME`\\\\x"):
+        page.write_text(f"{text} ([1](#gone)).\n", encoding="utf-8")
+        assert broken_links(page) == ["#gone"], text
+
+
+@pytest.mark.parametrize("indent", ["    ", "\t", "      ", "  \t", ">     ", "> \t"])
+def test_code_by_indentation_is_refused(tmp_path: Path, indent: str) -> None:
+    page = tmp_path / "page.md"
+    line = f"{indent}from stateset import Missing"
+    page.write_text(f"Example:\n\n{line}\n", encoding="utf-8")
+    assert broken_links(page) == [line]
+
+
+def test_an_example_may_be_indented_inside_its_fences(tmp_path: Path) -> None:
+    text = "```python\ndef f():\n    import stateset\n```\n   \n"
+    page = tmp_path / "page.md"
+    page.write_text(text, encoding="utf-8")
+    assert broken_links(page) == []
+    assert example_imports(text) == [("stateset", "")]
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:
