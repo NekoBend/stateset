@@ -22,6 +22,13 @@ The tools that use stateset describe what they send in their own documentation: 
 - It has been checked mostly on Android emulators, and in a few supervised runs on Samsung Galaxy phones (Android 16 and 17, including a foldable); other devices and Android versions may behave differently.
 - When several displays are shown (a foldable with a cover screen), the app in front can be unknown, and `launch` then fails with `not_in_front` although the app may have started. How the app in front is read, and how a window title can mislead that reading, is described in [the safety notes of uiprobe](https://github.com/NekoBend/uiprobe/blob/main/docs/safety.md#real-devices-and-test-accounts).
 
+## Network
+
+- stateset connects only to the adb server, which is on `127.0.0.1:5037` unless you choose another address. It makes no other network connection and no DNS lookup.
+- When no server answers there and you chose no address, it can start one with `adb start-server`. `--no-start-server` (in Python `start_server=False`) prevents that.
+
+[The network page of uiprobe](https://github.com/NekoBend/uiprobe/blob/main/docs/network.md) has the details: how the server is started, and how it is kept from sending mDNS queries.
+
 ## Terms of service
 
 Automating an app you do not own may break its terms of service. Read them first, and prefer your own builds and test environments.

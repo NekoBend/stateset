@@ -2,90 +2,128 @@
 
 [![ci](https://github.com/NekoBend/stateset/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NekoBend/stateset/actions/workflows/ci.yml) [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![python](https://img.shields.io/badge/python-3.12%2B-blue)](#requirements)
 
-stateset changes the state of an Android device through `adb`: it starts an app and waits until it is in front, stops an app, and makes the device vibrate. It is a command (`stateset`: [commands](docs/commands.md)) and a Python library ([Python guide](docs/python.md)).
-
-| Command | What it does | Details |
-| --- | --- | --- |
-| `launch` | Starts an app and waits until it is in front; `--restart` stops it first. | [Launching an app](docs/commands.md#launching-an-app) |
-| `vibrate` | Makes the device vibrate once, for example to find it; exit 0 does not prove that it vibrated. | [Making the device vibrate](docs/commands.md#making-the-device-vibrate) |
+Start and stop Android apps and make a device vibrate, from the command line or
+from Python.
 
 ```console
-$ stateset -s emulator-5554 vibrate --ms 2000
+$ stateset launch com.example.shop
+launched com.example.shop
+$ stateset vibrate --ms 2000
 sent a 2000 ms vibration (API 36): cmd vibrator_manager synced -B -d uiprobe oneshot 2000
 ```
 
-stateset is built on [uiprobe](https://github.com/NekoBend/uiprobe), which reads the screen of an app. It also holds the code that puts text on the device clipboard and clears it. No command of stateset uses that code; `uidrive type --via clipboard`, in the distribution [uidrive](https://github.com/NekoBend/uidrive), does.
+- **Waits:** `launch` returns when the app is in front, or fails with a reason.
+- **Sends once:** a stop, a start or a vibration is never sent a second time.
+- **Reads too:** in Python, the device object can also read the screen
+  ([uiprobe](https://github.com/NekoBend/uiprobe)).
 
-## Status
-
-stateset is alpha software: the command line, the JSON formats and the Python API may change in any later version. This is a development snapshot, version 0.1.0a1.dev0; no alpha is tagged yet.
-
-It has been checked mostly on Android emulators, and in a few supervised runs on Samsung Galaxy phones (Android 16 and 17, including a foldable); other devices and Android versions may behave differently. A real vibration was not observed yet.
-
-## Safety
-
-- **Both commands change the device.** `launch --restart` stops the app first, which can lose what the app had not saved. `launch` sends the start at most once and, only with `--restart`, the stop at most once; `vibrate` sends its one request at most once. None of them is sent again.
-- Use an emulator, or a test device with test accounts. Do not run stateset on a phone that holds your own accounts, payment methods or messages.
-- stateset uses the device given with `-s`, else the one named in `ANDROID_SERIAL`, else the only ready device. List them first with `uiprobe devices` ([how to get that command](#installation)) or `adb devices`.
-
-More in [docs/safety.md](docs/safety.md).
-
-## Requirements
-
-- Python 3.12 or newer.
-- `adb` from the Android SDK Platform-Tools, and a device or emulator that adb can see. `vibrate` needs Android 8.0 (API 26) or newer.
-- `git`, to install: stateset and its three dependencies are fetched from GitHub.
-
-The dependencies are [uiprobe](https://github.com/NekoBend/uiprobe) (reads the device), [adbwire](https://github.com/NekoBend/adbwire) (talks to the adb server) and [adbguest](https://github.com/NekoBend/adbguest) (builds the clipboard helper). Each is fixed to one commit. Beside them, stateset uses only the Python standard library.
-
-CI tests stateset on Linux and Windows with Python 3.12, 3.13 and 3.14. The tests that run a shell script are skipped on Windows. macOS is not tested in CI yet.
+**Status: alpha.** This is a development snapshot, version 0.1.0a1.dev0. Anything
+may change in a later version.
 
 ## Installation
 
-Older versions of uiprobe contained stateset. When an environment holds such a uiprobe, uninstall it before you install stateset there (`pip uninstall uiprobe`, or `uv tool uninstall uiprobe`): two copies of one package in one environment write over each other's files. If that has happened already, [When packages were mixed](https://github.com/NekoBend/uiprobe#when-packages-were-mixed) says how to repair it.
-
-In a virtual environment, with the commands `stateset` and `uiprobe` and the Python packages:
+stateset is not on PyPI. Install it from GitHub (git is needed):
 
 ```sh
 pip install git+https://github.com/NekoBend/stateset.git
 ```
 
-or only the command `stateset`, in an environment of its own:
+Only the command, in an environment of its own:
 
 ```sh
 uv tool install git+https://github.com/NekoBend/stateset.git
 ```
 
-`uv tool install` does not offer the command `uiprobe`; [install uiprobe](https://github.com/NekoBend/uiprobe#installation) in the same way when you want it too.
+**Is an older uiprobe installed there?** Older versions contained stateset.
+Uninstall that uiprobe first
+([why, and how to repair it](docs/installation.md#an-older-uiprobe-in-the-same-environment)).
 
-## Python
+## What it can do
+
+| You want to | Use | More |
+| --- | --- | --- |
+| start an app and wait until it is in front | `stateset launch PACKAGE` | [commands.md](docs/commands.md#launching-an-app) |
+| stop it first, then start it | `stateset launch PACKAGE --restart` | [commands.md](docs/commands.md#launching-an-app) |
+| make the device vibrate, for example to find it | `stateset vibrate` | [commands.md](docs/commands.md#making-the-device-vibrate) |
+| do the same from Python | `Device.launch()`, `Device.vibrate()` | [python.md](docs/python.md) |
+| only stop an app | `Device.stop_app()` (Python only) | [python.md](docs/python.md) |
+
+## Examples
+
+Restart a slow app on one device, with a time limit of 20 seconds in place of 10
+([what it limits](docs/commands.md#launching-an-app)):
+
+```sh
+stateset -s emulator-5554 launch com.example.shop --restart --timeout 20
+```
+
+Start an app from Python, read its screen, and stop it:
 
 ```python
 from stateset import Device
 
 device = Device()  # or Device("emulator-5554")
-device.launch("com.example.shop", restart=True)  # returns once it is in front
-print(device.dump().activity)  # every read of uiprobe.Device
+device.launch("com.example.shop")
+print(device.dump().activity)
 device.stop_app("com.example.shop")
 ```
 
-More in the [Python guide](docs/python.md).
+## Good to know
 
-## Network and privacy
+- **Stopping an app can lose what it had not saved.** This holds for `--restart`
+  and `stop_app()` ([safety](docs/safety.md)).
+- **Use an emulator or a test device**, not a phone with your own accounts,
+  payment methods or messages
+  ([safety](docs/safety.md#real-devices-and-test-accounts)).
+- **Check which device is used:** the one given with `-s`, else the one named in
+  `ANDROID_SERIAL`, else the only ready one. `adb devices` lists them.
+- **`launch` checks which app is in front, not which screen it shows**
+  ([what it checks](docs/commands.md#launching-an-app)).
+- **Exit 0 of `vibrate` does not prove that the device vibrated.** Silent mode, for
+  example, can suppress it ([why](docs/commands.md#making-the-device-vibrate)).
+- **stateset may run `adb start-server`** when no server answers at the default
+  address. `--no-start-server` prevents it ([network](docs/safety.md#network)).
+- **It connects only to the adb server**, by default the one on this computer
+  ([network](docs/safety.md#network)).
+- **Checked mostly on emulators**, and in a few runs on Samsung phones. A real
+  vibration was not observed yet ([safety](docs/safety.md)).
 
-stateset connects only to the adb server, which is on `127.0.0.1:5037` unless you choose another address. It makes no other network connection and no DNS lookup. How the adb server is started, and which data that involves, is described in [the network page of uiprobe](https://github.com/NekoBend/uiprobe/blob/main/docs/network.md).
+## Requirements
+
+- Python 3.12 or newer. Tested on Linux and Windows, not on macOS.
+- `adb` from the Android SDK Platform-Tools, and a device or emulator.
+- `vibrate` needs Android 8.0 (API 26) or newer.
 
 ## Documentation
 
-- [docs/commands.md](docs/commands.md): the two commands.
-- [docs/python.md](docs/python.md): `stateset.Device`.
-- [docs/safety.md](docs/safety.md): what is sent, and the known limits.
-- [docs/development.md](docs/development.md): running the checks and tests, and the rules of the source.
-- Shared by the tools built on uiprobe, and kept there: [options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options), [environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables), [JSON formats and exit codes](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md).
+| Page | About |
+| --- | --- |
+| [installation.md](docs/installation.md) | the two ways to install, an older uiprobe, the dependencies |
+| [commands.md](docs/commands.md) | `launch` and `vibrate`: options, output, errors |
+| [python.md](docs/python.md) | `stateset.Device` |
+| [safety.md](docs/safety.md) | what is sent, and the known limits |
+| [development.md](docs/development.md) | the checks, the tests, the rules of the source |
+| [options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options), [environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables) | shared by the tools built on uiprobe, and kept there |
+| [output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md) | JSON formats and exit codes, kept there too |
 
-## Contributing
+## Questions and contributions
 
-Issues are welcome. Report a suspected vulnerability privately instead, as [SECURITY.md](SECURITY.md) describes. While stateset is alpha, pull requests are not accepted yet.
+- Bugs and questions: [GitHub issues](https://github.com/NekoBend/stateset/issues)
+- Security problems: privately, see [SECURITY.md](SECURITY.md)
+- Pull requests are not accepted while stateset is in alpha.
+
+## Development
+
+With [uv](https://docs.astral.sh/uv/), from the repository root. No device is
+needed: the tests use a fake adb server.
+
+```sh
+uv sync
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
+```
 
 ## License
 
