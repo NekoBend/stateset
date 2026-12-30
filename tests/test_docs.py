@@ -35,6 +35,13 @@ REFERENCE = re.compile(r"\]\[|\[[^\]]+\]:")
 SPAN = re.compile(r"`[^`\n]+`")
 
 
+def _escaped(line: str, place: int) -> bool:
+    """Whether the backtick at `place` is escaped, so that it opens no span: an odd
+    number of backslashes stands before it. (In a span a backslash is plain text.)"""
+    before = line[:place]
+    return (len(before) - len(before.rstrip("\\"))) % 2 == 1
+
+
 def _odd_code(line: str) -> bool:
     """Whether a line of prose holds code that would not be told from its text."""
     text = line.lstrip("> \t")
@@ -42,8 +49,7 @@ def _odd_code(line: str) -> bool:
     return (
         "``" in line
         or line.count("`") % 2 == 1
-        # An escaped backtick opens no span. In a span a backslash is plain text.
-        or any(line[: span.start()].endswith("\\") for span in SPAN.finditer(line))
+        or any(_escaped(line, span.start()) for span in SPAN.finditer(line))
         or (text != "" and ("    " in lead or "\t" in lead))
     )
 
@@ -218,8 +224,9 @@ def test_an_escaped_backtick_is_refused(tmp_path: Path) -> None:
 
 def test_a_backslash_in_a_span_is_text(tmp_path: Path) -> None:
     page = tmp_path / "page.md"
-    page.write_text("The folder `C:\\` and `a\\b` ([1](#gone)).\n", encoding="utf-8")
-    assert broken_links(page) == ["#gone"]
+    for text in ("The folder `C:\\` and `a\\b`", "The file C:\\\\`NAME`\\\\x"):
+        page.write_text(f"{text} ([1](#gone)).\n", encoding="utf-8")
+        assert broken_links(page) == ["#gone"], text
 
 
 @pytest.mark.parametrize("indent", ["    ", "\t", "      ", "  \t", ">     ", "> \t"])
