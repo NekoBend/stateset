@@ -37,10 +37,13 @@ SPAN = re.compile(r"`[^`\n]+`")
 
 def _odd_code(line: str) -> bool:
     """Whether a line of prose holds code that would not be told from its text."""
+    text = line.lstrip("> \t")
+    lead = line[: len(line) - len(text)]
     return (
         "``" in line
+        or "\\`" in line  # an escaped backtick opens no span
         or line.count("`") % 2 == 1
-        or (line.startswith(("    ", "\t")) and not line.isspace())
+        or (text != "" and ("    " in lead or "\t" in lead))
     )
 
 
@@ -202,12 +205,27 @@ def test_a_span_over_two_lines_is_refused(tmp_path: Path) -> None:
     assert broken_links(page)[:2] == ["Run `uiprobe", "devices` ([1](#gone)) or `adb`."]
 
 
-@pytest.mark.parametrize("indent", ["    ", "\t", "      "])
+def test_an_escaped_backtick_is_refused(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    line = "Type \\`, run `echo` ([1](page.md)), then type \\`."
+    page.write_text(f"{line}\n", encoding="utf-8")
+    assert line in broken_links(page)
+
+
+@pytest.mark.parametrize("indent", ["    ", "\t", "      ", "  \t", ">     ", "> \t"])
 def test_code_by_indentation_is_refused(tmp_path: Path, indent: str) -> None:
     page = tmp_path / "page.md"
     line = f"{indent}from stateset import Missing"
     page.write_text(f"Example:\n\n{line}\n", encoding="utf-8")
     assert broken_links(page) == [line]
+
+
+def test_an_example_may_be_indented_inside_its_fences(tmp_path: Path) -> None:
+    text = "```python\ndef f():\n    import stateset\n```\n   \n"
+    page = tmp_path / "page.md"
+    page.write_text(text, encoding="utf-8")
+    assert broken_links(page) == []
+    assert example_imports(text) == [("stateset", "")]
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:

@@ -29,7 +29,7 @@ uv sync
 UIPROBE_TEST_REQUIRE_OFFLINE=1 unshare -rn uv run --offline pytest
 ```
 
-`tests/test_docs.py` checks the links and the examples of the documentation. It reads simple Markdown only and fails on anything else: links as `[text](target)`, code between single backticks that ends on its line, and blocks of code between fences at the start of a line, with `sh`, `console` or `python`. No line starts with four spaces or a tab.
+`tests/test_docs.py` checks the links and the examples of the documentation. It reads simple Markdown only and fails on anything else: links as `[text](target)`, code between single backticks that ends on its line, and blocks of code between fences at the start of a line, with `sh`, `console` or `python`. Outside of these blocks no line of text starts with four spaces or a tab, and no backtick is escaped.
 
 ## The dependencies
 
