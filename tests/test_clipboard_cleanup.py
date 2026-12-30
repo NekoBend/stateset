@@ -13,13 +13,13 @@ import pytest
 from adbwire import adb
 from stateset.clipboard import _ClipboardSetMixin
 from tests.adbwire.fake_adb_server import Fail, Reset
-from tests.fake_device import El, FakeAndroid, Screen
+from tests.clip_device import JAR, ClipAndroid
+from tests.fake_device import El, Screen
 from tests.pin_requests import IDENTITY, LISTING, violations
 from uiprobe.device import Device
 
 SERIAL = "emulator-5554"
 SCREENS = (Screen("main", "com.example.shop/.Main", (El((0, 0, 100, 100), text="A"),)),)
-JAR = "/data/local/tmp/uiprobe-clip.jar"
 NEW_BOOT = "11111111-2222-3333-4444-555555555555"
 # The whole command for the fake device's boot id, typed out: no part of it is
 # taken from the module, so a change of one character fails the tests.
@@ -53,11 +53,9 @@ class ClipDevice(Device, _ClipboardSetMixin):
 
 
 @pytest.fixture
-def android(fake_adb) -> FakeAndroid:
+def android(fake_adb) -> ClipAndroid:
     """A device with the helper's jar on it."""
-    android = FakeAndroid(
-        fake_adb, SERIAL, SCREENS, start="main", clipboard=True, transport_id=7
-    )
+    android = ClipAndroid(fake_adb, SERIAL, SCREENS, start="main", transport_id=7)
     android._files[JAR] = b"jar"
     return android
 

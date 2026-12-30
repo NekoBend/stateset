@@ -39,7 +39,8 @@ from tests.adbwire.request_checks import (
     _OtherMixin,
     writes,
 )
-from tests.fake_device import El, FakeAndroid, Screen
+from tests.clip_device import ClipAndroid
+from tests.fake_device import El, Screen
 from uiprobe.device import Device as _ReadDevice
 
 if TYPE_CHECKING:
@@ -336,10 +337,9 @@ def _screens() -> tuple[Screen, ...]:
 
 
 def _fake(fake_adb: FakeAdbServer) -> None:
-    FakeAndroid(
-        fake_adb, SERIAL, _screens(), start="main", transport_id=7,
-        clipboard=True, vibrator=True,
-    )  # fmt: skip
+    ClipAndroid(
+        fake_adb, SERIAL, _screens(), start="main", transport_id=7, vibrator=True
+    )
 
 
 def _record_requests(
@@ -430,7 +430,6 @@ def test_every_request_of_the_clipboard_helper_counts_as_changing(
     device._release(state)
     assert device._remove_helper()
     assert records == [
-        ("_start_helper", True),  # the push
-        ("_start_helper", True),  # the start of the helper
+        ("_start_helper", True),  # the helper's file and its start
         ("_cleanup_shell", True),
     ]
