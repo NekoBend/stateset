@@ -119,7 +119,7 @@ dev = [
 requires-dist = [
     { name = "adbguest", git = "https://github.com/NekoBend/adbguest.git?rev=52dbe9e9b03c69a9ed001f0ffc5286fb782bfff0" },
     { name = "adbwire", git = "https://github.com/NekoBend/adbwire.git?rev=b29265aca871b58a40096a20645eb40c4e8bb90f" },
-    { name = "uiprobe", git = "https://github.com/NekoBend/uiprobe.git?rev=29d4bcb4763ca9cc8441fd82478d013bd5b452be" },
+    { name = "uiprobe", git = "https://github.com/NekoBend/uiprobe.git?rev=c30b6428c6f9ca881b51fdb48e15cc156665113b" },
 ]
 
 [package.metadata.requires-dev]
@@ -157,7 +157,7 @@ wheels = [
 [[package]]
 name = "uiprobe"
 version = "0.1.0a1.dev0"
-source = { git = "https://github.com/NekoBend/uiprobe.git?rev=29d4bcb4763ca9cc8441fd82478d013bd5b452be#29d4bcb4763ca9cc8441fd82478d013bd5b452be" }
+source = { git = "https://github.com/NekoBend/uiprobe.git?rev=c30b6428c6f9ca881b51fdb48e15cc156665113b#c30b6428c6f9ca881b51fdb48e15cc156665113b" }
 dependencies = [
     { name = "adbwire" },
 ]

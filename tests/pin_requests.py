@@ -1,4 +1,4 @@
-# Copied from NekoBend/uiprobe, tests/pin_requests.py, commit 29d4bcb4763ca9cc8441fd82478d013bd5b452be.
+# Copied from NekoBend/uiprobe, tests/pin_requests.py, commit c30b6428c6f9ca881b51fdb48e15cc156665113b.
 """What a pinned device was asked, read from the requests of the fake server."""
 
 from __future__ import annotations

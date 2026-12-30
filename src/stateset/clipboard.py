@@ -1,10 +1,10 @@
 """`_ClipboardSetMixin`: text on the device clipboard, through a helper.
 
-The helper (`adbguest.clipjar`) is pushed to the device, run with
-``app_process``, given the text on its input and later told to clear the
-clipboard; afterwards one command proves the device and removes the jar and
-its compiled copies. These methods send nothing on their own: the paste route
-of the input side (`Device.paste_text` in `uidrive.clipboard`) calls
+One command writes the helper's file (`adbguest.clipjar`) on the device and
+runs it with ``app_process``. The helper is given the text on its input and later
+told to clear the clipboard; afterwards one command proves the device and removes
+the jar and its compiled copies. These methods send nothing on their own: the
+paste route of the input side (`Device.paste_text` in `uidrive.clipboard`) calls
 them around its own steps (the checks of the field and the paste key).
 """
 
@@ -28,8 +28,65 @@ OAT_DIRECTORY: Final = "/data/local/tmp/oat"
 """Where ART may leave the compiled copies of the jar (``<abi>/uiprobe-clip.odex``,
 ``.vdex`` and ``.art``) on some Android versions."""
 
-HELPER_COMMAND: Final = f"CLASSPATH={DEVICE_JAR} app_process / uiprobe.ClipHelper"
-"""The exec command that runs the helper; the text goes to its input."""
+# The compiled copies of the jar that app_process may leave: only the three files
+# by name, in each real (not linked) abi folder directly under a real oat folder.
+# No folder is removed (an empty one stays: stateset cannot tell that it made it),
+# and nothing is removed recursively. A link (the oat folder itself or any entry
+# under it is checked with -L before -d), a folder that cannot be read, searched or
+# listed, a failed `rm`, or a file still there, counts as left: `$left` is 0 only
+# when all of them are gone.
+_REMOVE_COMPILED: Final = (
+    f"left=0; if [ -L {OAT_DIRECTORY} ]; then left=1;"
+    f" elif [ -d {OAT_DIRECTORY} ]; then"
+    f" if [ ! -r {OAT_DIRECTORY} ] || [ ! -x {OAT_DIRECTORY} ]"
+    f" || ! ls {OAT_DIRECTORY} >/dev/null 2>&1; then left=1; else"
+    f" for d in {OAT_DIRECTORY}/*; do"
+    ' if [ -L "$d" ]; then left=1;'
+    ' elif [ -d "$d" ]; then'
+    ' if [ ! -r "$d" ] || [ ! -x "$d" ] || ! ls "$d" >/dev/null 2>&1;'
+    " then left=1; else"
+    " for n in odex vdex art; do"
+    ' rm -f "$d/uiprobe-clip.$n" || left=1;'
+    ' if [ -e "$d/uiprobe-clip.$n" ]; then left=1; fi; done;'
+    " fi; fi; done; fi; fi;"
+)
+
+HELPER_SIZE: Final = 2990
+"""The size of the pinned jar in bytes: how much of its input the command below
+takes for the file. What follows is the helper's."""
+
+PLACED: Final = "uiprobe-placed"
+"""The line the command below prints when the file is written."""
+
+_CLOSE_FOLDERS: Final = (
+    f"if [ -d {OAT_DIRECTORY} ] && [ ! -L {OAT_DIRECTORY} ]; then"
+    f" chmod go-w {OAT_DIRECTORY} || exit 1; for d in {OAT_DIRECTORY}/*; do"
+    ' if [ -d "$d" ] && [ ! -L "$d" ]; then chmod go-w "$d" || exit 1; fi; done; fi;'
+)
+"""Takes the right to write from everybody else on the folders of the compiled
+copies; ends the (sub)shell when it cannot. ``oat`` goes first and is listed only
+then, so that no folder is added behind the list. A linked folder is left
+alone: `_REMOVE_COMPILED`, which comes next, refuses it."""
+
+HELPER_COMMAND: Final = (
+    f"umask 077; (set -C; {_CLOSE_FOLDERS} {_REMOVE_COMPILED}"
+    f" [ $left = 0 ] && rm -f {DEVICE_JAR}"
+    f" && dd bs=1 count={HELPER_SIZE} 2>/dev/null >{DEVICE_JAR})"
+    f" && echo {PLACED}"
+    f" && CLASSPATH={DEVICE_JAR} exec app_process / uiprobe.ClipHelper"
+)
+"""The exec command that writes the helper's file and runs it.
+
+Its input is the jar, then the text. The file is always a new one (``set -C``: an
+existing file or link is never written into) that only its owner can open, and the
+same command starts it. Compiled copies of an earlier run go first, so that none
+of them is used; when one may be left, or their folders cannot be
+closed to others, nothing is written or started. The umask holds for the helper
+too, so the folders that it makes are closed from the start. ``dd`` reads one byte
+at a time, so it takes nothing of what comes after the jar."""
+
+HELPER_WRITE_TIMEOUT: Final = 10.0
+"""Seconds of silence allowed while the device writes the helper's file."""
 
 HELPER_START_TIMEOUT: Final = 20.0
 """Seconds of silence allowed while the helper starts and sets the clipboard."""
@@ -91,7 +148,7 @@ class _ClipState:
 
     step: str = "guard"
     stream: ExecStream | None = None
-    started: bool = False  # the push began: something may be on the device
+    started: bool = False  # the command went out: something may be on the device
     sent: bool = False  # the text was sent to the helper
     cleared: bool = False  # the helper printed ``cleared``
     jar_removed: bool = False  # the jar is confirmed gone
@@ -144,31 +201,20 @@ class _ClipboardSetMixin(_StateSetState):
     # --- the steps on the device ---
 
     def _start_helper(self, jar: bytes, state: _ClipState) -> ExecStream:
-        """Push the helper's jar and start the helper, ready for the text.
+        """Have the device write the helper's jar and start it, ready for the text.
 
-        The device is proven before the push and again right before the text
-        goes to the helper. On return ``state.sent`` is True already: from
-        then on the text may be on the clipboard. Returns the helper's stream,
-        which ``state.stream`` keeps for the clean-up (`_release`).
+        One command does both (`HELPER_COMMAND`): the jar goes to its input, and
+        it says when the file is written. The device is proven before that
+        command and again right before the text goes to the helper. On return
+        ``state.sent`` is True already: from then on the text may be on the
+        clipboard. Returns the helper's stream, which ``state.stream`` keeps for
+        the clean-up (`_release`).
         """
         state.step = "push"
         self._time(state)
         self._prove_boot(state)
+        data = require_pinned(jar)  # the very bytes, checked right before
         state.started = True
-        self._call(
-            lambda pin, guard=None: self._client.push(
-                self.serial,
-                DEVICE_JAR,
-                require_pinned(jar),  # the very bytes, checked right before
-                _before_send=guard,
-                **pin,
-            ),
-            strict=True,
-            changing=True,
-            dispatch=self._dispatch(state, state.deadline),
-        )
-        state.step = "set_clip"
-        self._time(state)
         state.stream = stream = self._call(
             lambda pin, guard=None: self._client.open_exec(
                 self.serial, HELPER_COMMAND, _before_send=guard, **pin
@@ -177,6 +223,10 @@ class _ClipboardSetMixin(_StateSetState):
             changing=True,
             dispatch=self._dispatch(state, state.deadline),
         )
+        self._send_stream(stream, data, "push")
+        self._helper_said(stream, PLACED, "push", HELPER_WRITE_TIMEOUT, state)
+        state.step = "set_clip"
+        self._time(state)
         self._prove_boot(state)  # right before the text goes to the helper
         self._time(state)  # a slow proof must not carry the text past the limit
         state.sent = True  # from here the text may be on the clipboard
@@ -382,27 +432,8 @@ class _ClipboardSetMixin(_StateSetState):
             f"{shlex.quote(pinned.boot_id)} ]"
         )
         path = DEVICE_JAR
-        oat = OAT_DIRECTORY
-        # The compiled copies of the jar that app_process may leave: only the
-        # three files by name, in each real (not linked) abi folder directly
-        # under a real oat folder. No folder is removed (an empty one stays:
-        # uiprobe cannot tell that it made it), and nothing is removed
-        # recursively. A link (the oat folder itself or any entry under it is
-        # checked with -L before -d), a folder that cannot be read, searched
-        # or listed, a failed `rm`, or a file still there, counts as present.
         compiled = (
-            f"left=0; if [ -L {oat} ]; then left=1; elif [ -d {oat} ]; then"
-            f" if [ ! -r {oat} ] || [ ! -x {oat} ] || ! ls {oat} >/dev/null 2>&1;"
-            " then left=1; else"
-            f" for d in {oat}/*; do"
-            ' if [ -L "$d" ]; then left=1;'
-            ' elif [ -d "$d" ]; then'
-            ' if [ ! -r "$d" ] || [ ! -x "$d" ] || ! ls "$d" >/dev/null 2>&1;'
-            " then left=1; else"
-            " for n in odex vdex art; do"
-            ' rm -f "$d/uiprobe-clip.$n" || left=1;'
-            ' if [ -e "$d/uiprobe-clip.$n" ]; then left=1; fi; done;'
-            " fi; fi; done; fi; fi;"
+            f"{_REMOVE_COMPILED}"
             " if [ $left = 0 ]; then echo uiprobe-oat:gone;"
             " else echo uiprobe-oat:present; fi;"
         )
