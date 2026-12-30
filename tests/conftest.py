@@ -1,4 +1,4 @@
-# Copied from NekoBend/uiprobe, tests/conftest.py, commit 29d4bcb4763ca9cc8441fd82478d013bd5b452be.
+# Copied from NekoBend/uiprobe, tests/conftest.py, commit c30b6428c6f9ca881b51fdb48e15cc156665113b.
 """The guards and the fake adb server for the whole suite.
 
 They are defined once, in tests/adbwire/conftest.py, where adbwire's own tests
