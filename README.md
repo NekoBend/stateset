@@ -52,12 +52,12 @@ uv tool install git+https://github.com/NekoBend/stateset.git
 | do the same from Python | `device.launch(PACKAGE)`, `device.vibrate(200)` | [python.md](docs/python.md) |
 | only stop an app | `device.stop_app(PACKAGE)` (Python only) | [python.md](docs/python.md) |
 
-`SERIAL` is the serial of your test device, as `adb devices` shows it.
+`SERIAL` is the serial of your test device, as the adb server that stateset uses
+lists it ([how to list them](docs/safety.md#real-devices-and-test-accounts)).
 
 ## Examples
 
-Restart an app that is slow to start. `--timeout` sets how long stateset waits, 10
-seconds by default; it is no limit on the whole launch
+Restart an app that is slow to start, with a `--timeout` above the default of 10
 ([what it covers](docs/commands.md#launching-an-app)):
 
 ```sh
