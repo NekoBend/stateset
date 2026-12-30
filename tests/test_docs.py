@@ -35,9 +35,19 @@ REFERENCE = re.compile(r"\]\[|\[[^\]]+\]:")
 SPAN = re.compile(r"`[^`\n]+`")
 
 
+def _odd_code(line: str) -> bool:
+    """Whether a line of prose holds code that would not be told from its text."""
+    return (
+        "``" in line
+        or line.count("`") % 2 == 1
+        or (line.startswith(("    ", "\t")) and not line.isspace())
+    )
+
+
 def split_page(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
     """Return the prose of `text`, its blocks of code as (language, text), and
-    each line with a fence or a pair of backticks of another form.
+    each line with code of another form: another fence, two backticks in a row, a
+    span that goes on in the next line, or a line that its indentation makes code.
 
     A fence of another form neither opens nor closes a block here.
     """
@@ -52,7 +62,7 @@ def split_page(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
         elif not language and line in {f"```{name}" for name in LANGUAGES}:
             language, body = line.removeprefix("```"), []
         else:
-            if "```" in line or "~~~" in line or (not language and "``" in line):
+            if "```" in line or "~~~" in line or (not language and _odd_code(line)):
                 other.append(line)
             (body if language else prose).append(line)
     if language:
@@ -183,6 +193,21 @@ def test_code_between_double_backticks_is_refused(tmp_path: Path) -> None:
     line = "Use ``a`` in [1](page.md) with ``b``."
     page.write_text(f"{line}\n", encoding="utf-8")
     assert line in broken_links(page)
+
+
+def test_a_span_over_two_lines_is_refused(tmp_path: Path) -> None:
+    # Its last backtick would pair with the first of the next span.
+    page = tmp_path / "page.md"
+    page.write_text("Run `uiprobe\ndevices` ([1](#gone)) or `adb`.\n", encoding="utf-8")
+    assert broken_links(page)[:2] == ["Run `uiprobe", "devices` ([1](#gone)) or `adb`."]
+
+
+@pytest.mark.parametrize("indent", ["    ", "\t", "      "])
+def test_code_by_indentation_is_refused(tmp_path: Path, indent: str) -> None:
+    page = tmp_path / "page.md"
+    line = f"{indent}from stateset import Missing"
+    page.write_text(f"Example:\n\n{line}\n", encoding="utf-8")
+    assert broken_links(page) == [line]
 
 
 def test_a_relative_import_is_told_from_an_absolute_one() -> None:
