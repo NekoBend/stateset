@@ -12,7 +12,7 @@ uv run pytest
 
 CI runs these checks and the tests on Linux and Windows with Python 3.12, 3.13 and 3.14. On both systems it also builds the wheel with Python 3.12, installs it outside the checkout, imports every module from the installed wheel and runs `stateset` from it. macOS is not tested in CI yet.
 
-To change the version, change `version` in `pyproject.toml`, `__version__` in `src/stateset/__init__.py` and the version in the Status section of `README.md` together, then run `uv lock`. `tests/test_version.py` fails when any of these differ, and CI fails when `uv.lock` is stale.
+To change the version, change `version` in `pyproject.toml`, `__version__` in `src/stateset/__init__.py` and the version in the status line of `README.md` together, then run `uv lock`. `tests/test_version.py` fails when any of these differ, and CI fails when `uv.lock` is stale.
 
 stateset was part of [uiprobe](https://github.com/NekoBend/uiprobe) before it had a repository of its own. The commits that came along name the pull requests of that repository as `NekoBend/uiprobe#N`, and speak of files that stayed there.
 
