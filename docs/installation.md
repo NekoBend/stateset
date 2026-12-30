@@ -17,7 +17,8 @@ Older versions of uiprobe contained stateset. Two copies of one package in one e
 | --- | --- |
 | `pip install`, in a virtual environment | `pip uninstall uiprobe` |
 | `uv pip install`, in a virtual environment | `uv pip uninstall uiprobe` |
-| `uv tool install` | `uv tool uninstall uiprobe` |
+
+A uiprobe that was installed with `uv tool install` is in an environment of its own, so its files are safe. An older one also offers a command `stateset`, its own older copy: remove it (`uv tool uninstall uiprobe`) and install both tools anew. A newer one, without that command, can stay.
 
 If both are in one environment already, [When packages were mixed](https://github.com/NekoBend/uiprobe#when-packages-were-mixed) says how to repair it.
 

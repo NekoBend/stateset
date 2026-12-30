@@ -18,7 +18,7 @@ The tools that use stateset describe what they send in their own documentation: 
 ## Real devices and test accounts
 
 - Use an emulator, or a test device with test accounts. Do not run stateset on a phone that holds your own accounts, payment methods or messages.
-- stateset uses the device given with `-s`, else the one named in `ANDROID_SERIAL`, else the only ready device. List them first with `uiprobe devices` or `adb devices`.
+- stateset uses the device given with `-s`, else the one named in `ANDROID_SERIAL`, else the only ready device. List them first with `uiprobe devices`, with the same options for the adb server, or with `adb devices` when you use the default server.
 - It has been checked mostly on Android emulators, and in a few supervised runs on Samsung Galaxy phones (Android 16 and 17, including a foldable); other devices and Android versions may behave differently.
 - When several displays are shown (a foldable with a cover screen), the app in front can be unknown, and `launch` then fails with `not_in_front` although the app may have started. How the app in front is read, and how a window title can mislead that reading, is described in [the safety notes of uiprobe](https://github.com/NekoBend/uiprobe/blob/main/docs/safety.md#real-devices-and-test-accounts).
 

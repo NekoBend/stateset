@@ -46,16 +46,19 @@ uv tool install git+https://github.com/NekoBend/stateset.git
 
 | You want to | Use | More |
 | --- | --- | --- |
-| start an app and wait until it is in front | `stateset launch PACKAGE` | [commands.md](docs/commands.md#launching-an-app) |
-| stop it first, then start it | `stateset launch PACKAGE --restart` | [commands.md](docs/commands.md#launching-an-app) |
-| make the device vibrate, for example to find it | `stateset vibrate` | [commands.md](docs/commands.md#making-the-device-vibrate) |
-| do the same from Python | `Device.launch()`, `Device.vibrate()` | [python.md](docs/python.md) |
-| only stop an app | `Device.stop_app()` (Python only) | [python.md](docs/python.md) |
+| start an app and wait until it is in front | `stateset -s SERIAL launch PACKAGE` | [commands.md](docs/commands.md#launching-an-app) |
+| stop it first, then start it | `stateset -s SERIAL launch PACKAGE --restart` | [commands.md](docs/commands.md#launching-an-app) |
+| make the device vibrate, for example to find it | `stateset -s SERIAL vibrate --ms 200` | [commands.md](docs/commands.md#making-the-device-vibrate) |
+| do the same from Python | `device.launch(PACKAGE)`, `device.vibrate(200)` | [python.md](docs/python.md) |
+| only stop an app | `device.stop_app(PACKAGE)` (Python only) | [python.md](docs/python.md) |
+
+`SERIAL` is the serial of your test device, as `adb devices` shows it.
 
 ## Examples
 
-Restart a slow app. It gets up to 20 seconds to answer the start, and then up to 20
-more to come to the front ([the exact limits](docs/commands.md#launching-an-app)):
+Restart an app that is slow to start. `--timeout` sets how long stateset waits, 10
+seconds by default; it is no limit on the whole launch
+([what it covers](docs/commands.md#launching-an-app)):
 
 ```sh
 stateset -s emulator-5554 launch com.example.shop --restart --timeout 20
