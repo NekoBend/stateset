@@ -33,17 +33,17 @@ UIPROBE_TEST_REQUIRE_OFFLINE=1 unshare -rn uv run --offline pytest
 
 ## The dependencies
 
-`pyproject.toml` names one full commit each of [uiprobe](https://github.com/NekoBend/uiprobe), [adbwire](https://github.com/NekoBend/adbwire) and [adbguest](https://github.com/NekoBend/adbguest). The commit of adbwire must be the one that uiprobe names, or `uv lock` fails: one package cannot come from two commits. Run `uv sync` after switching to a branch that uses other commits.
+`pyproject.toml` names one full commit each of [uiprobe](https://github.com/NekoBend/uiprobe) and [adbguest](https://github.com/NekoBend/adbguest), and the tag of one version of [adbwire](https://github.com/NekoBend/adbwire); `uv.lock` holds the commit of that tag. The tag must be the one that uiprobe names, or `uv lock` fails: one package cannot come from two places. Run `uv sync` after switching to a branch that uses other ones.
 
 Some files under `tests/` are copies from uiprobe and adbwire: the guards, the fake adb server, the fake device and the scanners of the source. The first line of each names the file and the commit it comes from. Do not change a copy here: change the file where it comes from, then copy it.
 
-To use a newer commit of a dependency:
+To use a newer version or commit of a dependency:
 
-1. Write its full id in `dependencies` in `pyproject.toml`, and its version in the comment there. With a newer uiprobe, take the commit of adbwire that it names.
+1. Write its tag (adbwire), or its full commit id with the version in the comment (the others), in `dependencies` in `pyproject.toml`. With a newer uiprobe, take the tag of adbwire that it names.
 2. Run `uv lock` and `uv sync`.
 3. Copy each file of `COPIES` in `tests/test_own_dependencies.py` that comes from it anew, and put the line with the new commit above it.
 
-`tests/test_own_dependencies.py` fails when `pyproject.toml`, `uv.lock`, the first lines of the copies and the installed packages do not name the same commits. It cannot see whether the text of a copy is the one of that commit.
+`tests/test_own_dependencies.py` fails when `pyproject.toml`, `uv.lock`, the first lines of the copies and the installed packages do not go together. It cannot see whether the text of a copy is the one of that commit.
 
 ## Rules of the source
 

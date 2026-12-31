@@ -24,7 +24,7 @@ If both are in one environment already, [When packages were mixed](https://githu
 
 ## Dependencies
 
-Each is fetched from GitHub and fixed to one commit. Beside them, stateset uses only the Python standard library.
+Each is fetched from GitHub: adbwire at the tag of one version, the others at one commit. Beside them, stateset uses only the Python standard library.
 
 | Package | What it does here |
 | --- | --- |

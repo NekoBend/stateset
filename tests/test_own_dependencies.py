@@ -1,9 +1,11 @@
 """One commit of each dependency: required, locked, installed, copied from.
 
-uiprobe, adbwire and adbguest are fetched from their own repositories at a full
-commit id. Parts of the tests of adbwire and uiprobe are copied to tests, and
-the first line of each copy names the file and the commit it comes from. Whether
-the text of a copy is the one of that commit cannot be told here.
+uiprobe, adbwire and adbguest are fetched from their own repositories: adbwire at
+the tag of a version, the other two at a full commit id. uv.lock says which commit
+the tag named when it was locked. Parts of the tests of adbwire and uiprobe are
+copied to tests, and the first line of each copy names the file and the commit it
+comes from. Whether the text of a copy is the one of that commit cannot be told
+here.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import uiprobe
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = (adbguest, adbwire, uiprobe)
 NAMES = ("adbguest", "adbwire", "uiprobe")
+TAGGED = ("adbwire",)  # required at the tag of a version, not at a commit
 # The copies: where each stands under tests, and where it comes from. One that
 # goes or comes has to be noted here.
 COPIES = {
@@ -55,18 +58,20 @@ def _address(name: str) -> str:
     return f"https://github.com/NekoBend/{name}.git"
 
 
-def required_commits() -> dict[str, str]:
-    """The commit of each dependency in pyproject.toml; it must be a full id."""
-    commits = {}
+def required() -> dict[str, str]:
+    """What pyproject.toml names of each dependency: the tag of a version for those
+    in `TAGGED`, a full commit id for the others."""
+    refs = {}
     for requirement in _toml("pyproject.toml")["project"]["dependencies"]:
         name = requirement.partition(" @ ")[0]
+        ref = r"v[0-9][0-9a-z.]*" if name in TAGGED else r"[0-9a-f]{40}"
         found = re.fullmatch(
-            rf"{re.escape(name)} @ git\+{re.escape(_address(name))}@([0-9a-f]{{40}})",
+            rf"{re.escape(name)} @ git\+{re.escape(_address(name))}@({ref})",
             requirement,
         )
         assert found, requirement
-        commits[name] = found[1]
-    return commits
+        refs[name] = found[1]
+    return refs
 
 
 def locked(name: str) -> dict:
@@ -75,20 +80,29 @@ def locked(name: str) -> dict:
     return package
 
 
+def locked_commit(name: str) -> str:
+    """The full id of the commit that uv.lock holds for the package `name`."""
+    commit = locked(name)["source"]["git"].rpartition("#")[2]
+    assert re.fullmatch(r"[0-9a-f]{40}", commit), commit
+    return commit
+
+
 def test_the_dependencies_are_the_ones_checked_here() -> None:
-    assert tuple(required_commits()) == NAMES
+    assert tuple(required()) == NAMES
     assert tuple(package.__name__ for package in PACKAGES) == NAMES
     assert {name for name, _ in COPIES.values()} == {"adbwire", "uiprobe"}
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_the_lock_holds_the_required_commit(name: str) -> None:
-    commit = required_commits()[name]
+def test_the_lock_holds_what_is_required(name: str) -> None:
+    ref, commit = required()[name], locked_commit(name)
     package = locked(name)
-    assert package["source"] == {
-        "git": f"{_address(name)}?rev={commit}#{commit}",
-    }
-    # What it needs itself is one of the other two, at the same commit.
+    assert package["source"] == {"git": f"{_address(name)}?rev={ref}#{commit}"}
+    if name in TAGGED:
+        assert ref == f"v{package['version']}"
+    else:
+        assert ref == commit
+    # What it needs itself is one of the other two, and the lock holds only one.
     needed = [d["name"] for d in package.get("dependencies", [])]
     assert needed == (["adbwire"] if name == "uiprobe" else [])
 
@@ -97,8 +111,8 @@ def test_the_lock_says_that_stateset_needs_them() -> None:
     own = locked("stateset")
     assert own["dependencies"] == [{"name": name} for name in NAMES]
     assert own["metadata"]["requires-dist"] == [
-        {"name": name, "git": f"{_address(name)}?rev={commit}"}
-        for name, commit in required_commits().items()
+        {"name": name, "git": f"{_address(name)}?rev={ref}"}
+        for name, ref in required().items()
     ]
 
 
@@ -121,20 +135,20 @@ def test_the_files_that_say_they_are_copies_are_the_ones_listed() -> None:
 def test_the_first_line_of_a_copy_names_its_file_and_the_commit(file: str) -> None:
     text = (ROOT / "tests" / file).read_text(encoding="utf-8")
     name, origin = COPIES[file]
-    commit = required_commits()[name]
+    commit = locked_commit(name)
     assert text.partition("\n")[0] == (
         f"{_COPIED}NekoBend/{name}, {origin}, commit {commit}."
     )
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_the_installed_one_is_of_the_required_commit(name: str) -> None:
+def test_the_installed_one_is_of_the_locked_commit(name: str) -> None:
     # Fails in an environment that was not synced after the commit changed.
     text = importlib.metadata.distribution(name).read_text("direct_url.json")
     assert text is not None, f"{name} was not installed from its repository"
     source = json.loads(text)
     assert source["url"] == _address(name)
-    assert source["vcs_info"]["commit_id"] == required_commits()[name]
+    assert source["vcs_info"]["commit_id"] == locked_commit(name)
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda package: package.__name__)
