@@ -27,8 +27,8 @@ change the API.
     the name could change it.
   - **What could happen:** an app that put its own code there in time could have run it
     as Android's shell user, who may do more than an app, and could have read the text
-    to paste. This holds for a paste that ended with an error too, when the helper had
-    been started by then.
+    to paste. A paste that ended with an error does not rule this out: the helper may
+    have been started, and the text sent to it, before the error.
   - **What is known:** this was found on 2026-12-31 by looking at the rights of the file
     and, for API 36 and 37, at Android's access rules, which did not seem to prevent it.
     For API 24 only the rights of the file were looked at. It was not tried with an app.
