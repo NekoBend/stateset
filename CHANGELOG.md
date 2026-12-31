@@ -19,7 +19,7 @@ change the API.
   | --- | --- | --- |
   | stateset | commits before [`369c753`] | from [`369c753`]; the main part is in [`be3db4e`] |
   | uidrive | commits before [`8b34d4e`] | from [`8b34d4e`] |
-  | uiprobe | from [`8258ac0`] (2026-12-08) to before [`c30b642`], while it held one of the two commands | from [`c30b642`], which does not contain it |
+  | uiprobe | from [`8258ac0`] (2026-12-08) to before [`c30b642`], while it held one or both commands | from [`c30b642`], which does not contain it |
 
   - **What was wrong:** the helper's file was sent to a fixed place on the device, and a
     second request started it. The transfer asked for mode 600, but on emulators with
@@ -27,7 +27,8 @@ change the API.
     the name could change it.
   - **What could happen:** an app that put its own code there in time could have run it
     as Android's shell user, who may do more than an app, and could have read the text
-    to paste.
+    to paste. This holds for a paste that ended with an error too, when the helper had
+    been started by then.
   - **What is known:** this was found on 2026-12-31 by looking at the rights of the file
     and, for API 36 and 37, at Android's access rules, which did not seem to prevent it.
     For API 24 only the rights of the file were looked at. It was not tried with an app.
@@ -40,7 +41,8 @@ change the API.
   - **What it does now:** one command writes a new file that only the shell user can
     open, and starts it. Before that, it takes the right to write on the folders of
     compiled copies from group and others, and removes the copies of an earlier run.
-    When a step fails, the helper does not start.
+    When an old copy may be left or the file cannot be written, the helper does not
+    start.
 
 ### Changed
 
