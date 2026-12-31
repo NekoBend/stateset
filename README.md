@@ -112,6 +112,7 @@ device.stop_app("com.example.shop")
 | [python.md](docs/python.md) | `stateset.Device` |
 | [safety.md](docs/safety.md) | what is sent, and the known limits |
 | [development.md](docs/development.md) | the checks, the tests, the rules of the source |
+| [CHANGELOG.md](CHANGELOG.md) | what changed, and a security fix that concerns `uidrive type --via clipboard` |
 | [options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options), [environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables) | shared by the tools built on uiprobe, and kept there |
 | [output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md) | JSON formats and exit codes, kept there too |
 
