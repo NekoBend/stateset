@@ -9,30 +9,37 @@ change the API.
 
 ### Security
 
-- **Another app on the device could have replaced the clipboard helper before it
-  started.** Only `uidrive type --via clipboard` uses this helper. `stateset launch`
-  and `stateset vibrate` never did.
+- **Another app on the device could have changed the clipboard helper before it
+  started.** The helper is used only to paste text through the device clipboard:
+  `uidrive type --via clipboard`, in older versions `uiprobe type --via clipboard`,
+  and `Device.paste_text()` in Python. `stateset launch` and `stateset vibrate` do
+  not use it.
 
-  | Package | Has the weakness | Is safe |
+  | Package | Affected | Complete fix |
   | --- | --- | --- |
-  | stateset | every commit before `369c753` | from `369c753` ([#3], [#4]) |
-  | uidrive | every commit before `8b34d4e` | from `8b34d4e` |
-  | uiprobe | from 2026-12-08 (`8258ac0`) to before `c30b642`, while it contained that command | from `c30b642`, which no longer contains it |
+  | stateset | commits before [`369c753`] | from [`369c753`]; the main part is in [`be3db4e`] |
+  | uidrive | commits before [`8b34d4e`] | from [`8b34d4e`] |
+  | uiprobe | from [`8258ac0`] (2026-12-08) to before [`c30b642`], which contained uidrive or this command | from [`c30b642`], which does not contain it |
 
-  - **What was wrong:** the helper's file was sent to a fixed place on the device,
-    and a second request started it. The device let every app write to that file
-    (seen on emulators with API 24, 36 and 37).
-  - **What could happen:** an app that changed the file at the right moment would
-    have had its own code run as the shell user, who may do more than an app, and
-    could have read the text to be pasted. This was found by looking at the rights
-    of the file. It was not tried with an app, and no case is known.
-  - **What to do:** install [uidrive](https://github.com/NekoBend/uidrive#installation)
-    anew: with pip in a new environment, with `uv tool` after uninstalling uidrive
-    and an older uiprobe. The snapshots share one version number, so an upgrade
-    alone can leave the old ones in place. Until then, do not use `--via clipboard`.
+  - **What was wrong:** the helper's file was sent to a fixed place on the device with
+    mode 600, and a second request started it. On emulators with API 24, 36 and 37 the
+    file had mode 666: by these rights, another app that knows the name could change
+    it.
+  - **What could happen:** an app that put its own code there in time could have run it
+    as Android's shell user, who may do more than an app, and could have read the text
+    to paste.
+  - **What is known:** this was found on 2026-12-31 by looking at the rights of the file
+    and, for API 36 and 37, at Android's access rules, which did not seem to prevent it.
+    For API 24 only the rights of the file were looked at. It was not tried with an app,
+    and no case is known.
+  - **What to do:** install uidrive anew, by the steps for
+    [an older version](https://github.com/NekoBend/uidrive/blob/main/docs/installation.md#installing-over-an-older-version).
+    An upgrade alone can leave the old packages in place, because they share one
+    version number. Until then, do not paste through the clipboard.
   - **What it does now:** one command writes a new file that only the shell user can
-    open, and starts it. Compiled copies of an earlier run are removed first, and
-    their folders are closed to other apps. When that fails, nothing starts.
+    open, and starts it. It first removes compiled copies of an earlier run, and takes
+    the right to write on their folders from group and others. When a step fails, the
+    helper does not start.
 
 ### Changed
 
@@ -42,7 +49,10 @@ change the API.
 - The README is shorter; its details are on the pages under [docs](docs) ([#5]).
 
 [Unreleased]: https://github.com/NekoBend/stateset/commits/main
-[#3]: https://github.com/NekoBend/stateset/pull/3
-[#4]: https://github.com/NekoBend/stateset/pull/4
+[`369c753`]: https://github.com/NekoBend/stateset/commit/369c753e392eee29c09f77d1088983c8c5b97b0b
+[`be3db4e`]: https://github.com/NekoBend/stateset/commit/be3db4e38ce6fa693378031cd3c7c63ac6145f15
+[`8b34d4e`]: https://github.com/NekoBend/uidrive/commit/8b34d4e36dae269a9ce725304ab504538555a816
+[`8258ac0`]: https://github.com/NekoBend/uiprobe/commit/8258ac03efbfcca130efe104505999ab271ea8ba
+[`c30b642`]: https://github.com/NekoBend/uiprobe/commit/c30b6428c6f9ca881b51fdb48e15cc156665113b
 [#5]: https://github.com/NekoBend/stateset/pull/5
 [#6]: https://github.com/NekoBend/stateset/pull/6
