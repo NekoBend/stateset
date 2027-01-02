@@ -1,6 +1,6 @@
 # stateset from Python
 
-`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app and the vibration.
+`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the rotation of the screen and the vibration.
 
 - It is created with the same arguments as `uiprobe.Device`.
 - It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
@@ -9,6 +9,7 @@
 | --- | --- |
 | [`launch`](#starting-an-app-launch) | Starts an app and returns once it is in front. |
 | [`stop_app`](#stopping-an-app-stop_app) | Stops an app. |
+| [`set_rotation`](#setting-the-rotation-set_rotation) | Fixes the screen at a rotation, or lets it follow the device. |
 | [`vibrate`](#making-the-device-vibrate-vibrate) | Makes the device vibrate once. |
 
 ## Starting an app: launch()
@@ -172,6 +173,88 @@ It goes out only while the device is proven.
 ### Limits of stop_app()
 
 - The app loses any state it has not saved.
+
+## Setting the rotation: set_rotation()
+
+`Device.set_rotation(rotation)` sets the rotation of the screen, checks the settings and returns a `stateset.RotationChange`:
+
+- `before`: the rotation before.
+- `after`: the rotation now, the one asked for.
+- `changed`: `False` when `before` was already the rotation asked for, so that no change was sent.
+
+The rotation stays until somebody changes it. With `with`, both settings are put back at the end of the block:
+
+```python
+from stateset import Device
+
+device = Device("emulator-5554")
+with device.set_rotation("landscape"):
+    print(device.dump().activity)
+```
+
+It is `stateset rotation` (see [Setting the rotation](commands.md#setting-the-rotation)), which has no `with` form.
+
+### Arguments of set_rotation()
+
+- `rotation` is one of `stateset.ROTATIONS`: `portrait`, `landscape`, `reverse-portrait`, `reverse-landscape` or `auto` ([what each means](commands.md#setting-the-rotation)).
+- A value that is not a `str` raises `TypeError`, and another text raises `ValueError`, before the adb server is contacted. A subclass of `str` is used as a plain `str` with the same text.
+
+### What set_rotation() sends, step by step
+
+The exact commands and the numbers are listed in [What rotation reads and sends](commands.md#what-rotation-reads-and-sends).
+
+1. It reads `accelerometer_rotation` and `user_rotation` in one request, with `wm size` before and after them. When one of them cannot be read or the two sizes differ, nothing that changes the device is sent.
+2. When the rotation is already the one asked for, nothing more is sent.
+3. It sends the change in one request, once, never resent: the number in `user_rotation`, then 0 in `accelerometer_rotation`; for `auto` only 1 in `accelerometer_rotation`.
+4. It reads again, one second after the change when it wrote 0 into `user_rotation` ([why](commands.md#limits-of-rotation)). The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written, on the same display.
+
+### The end of a with block
+
+- The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; Android may then write 0 into it by itself, which counts as put back when the device said that it deleted the setting. Then they are read again, one second later when `user_rotation` was set to 0 or a setting was deleted. So most blocks that began with `auto` or `portrait` end a second later than their change back.
+- Nothing is read or sent when nothing had been changed (`changed` is `False`).
+- The settings are left as they are when either of them is no longer what `set_rotation()` left, or when the display is another one, as after folding a device: its physical size differs, or it was upright and is wide, or the other way round. A size that was set with `wm size` in the block matters only when it turns an upright display into a wide one or back, or when `wm size` prints no physical size. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
+- The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both. When the device is folded just then, the settings of the other posture may have been written; the read after it shows that, and `StateFailedError` (`not_changed`) is raised, unless the device was unfolded again by then.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- Android can write 0 into a setting shortly after it was deleted (seen with API 36 and on a foldable with API 37). So with one block inside another, the outer block can find a setting that was not set at first and now reads 0. That counts as changed, so the outer block leaves the settings as they are and raises.
+- On a foldable, go back to the posture in which the block began before it ends: in another posture the settings are left as they are, and the error says so.
+- When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
+- When `set_rotation()` itself raised, the block is not entered and nothing is put back.
+
+### Errors of set_rotation()
+
+`StateFailedError` has the code `state_failed` (exit code 18). Its `details` hold `state` (`rotation`) and `reason`:
+
+| reason | when | extra details |
+| --- | --- | --- |
+| `unreadable_before` | The rotation could not be read before a change. Nothing that changes the device was sent. At the end of a `with` block the message goes on with `; the rotation was not put back`. | `output`; at the end of a `with` block also `before`, `before_settings` |
+| `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
+| `not_changed` | The change was sent, and the rotation or its settings read after it are not those asked for, or the display is another one, as after folding a device. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
+| `changed_meanwhile` | End of a `with` block only: the settings are no longer those that were set, or the display is no longer the same. Nothing that changes the device was sent. | `before`, `before_settings` (before the block), `after`, `after_settings` (now) |
+
+The values of these details are described in [Errors of rotation](commands.md#errors-of-rotation). At the end of a `with` block, `before` is always the rotation before the block: the one to be put back.
+
+Other errors:
+
+| error | when |
+| --- | --- |
+| `TypeError` | `rotation` is not a `str`. |
+| `ValueError` | `rotation` is not one of `stateset.ROTATIONS`. |
+| `AdbError` | The adb protocol or a command failed. |
+| `AdbServerUnavailableError` | The adb server cannot be reached. |
+| `DeviceNotFoundError` | The device is gone, or (pinned) it has to be proven again first. |
+| `DeviceOfflineError` | The device is offline. |
+| `DeviceUnauthorizedError` | The device has not authorized this computer. |
+
+When one of the last five came while or after the change was sent, its message goes on with `; the rotation may have changed`, or `; the rotation may or may not have been put back` at the end of a `with` block, and what it was at first. `details` then also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `True`. Without `may_have_changed`, no change was sent.
+
+### set_rotation() on a pinned device
+
+The reads are ordinary reads. The change, and the putting back, are requests that change the device: they go out only on the proven transport.
+
+### Limits of set_rotation()
+
+- It checks the settings, not the screen: an app that fixes its own rotation does not turn.
+- The other limits are those of the command ([Limits of rotation](commands.md#limits-of-rotation)).
 
 ## Making the device vibrate: vibrate()
 

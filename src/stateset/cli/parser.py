@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 import stateset
+from stateset.rotation import ROTATIONS
 from stateset.vibrate import DEFAULT_VIBRATE_MS, MAX_VIBRATE_MS
 from uiprobe._clishared import _add_common_options, _new_parser, _Parser, _UsageError
 
@@ -47,6 +48,38 @@ def _add_launch_parser(add_parser: Callable[..., _Parser]) -> None:
             "how long the start may stay silent, then how long to wait for the"
             " app to come to the front (default 10)"
         ),
+    )
+
+
+def _add_rotation_parser(add_parser: Callable[..., _Parser]) -> None:
+    rotation = add_parser(
+        "rotation",
+        allow_abbrev=False,
+        help="set the rotation of the screen",
+        description=(
+            "Set the rotation of the screen: fix it at one of four positions, or"
+            " let it follow how the device is held (auto). stateset reads the"
+            " settings accelerometer_rotation and user_rotation and the display's"
+            " size (wm size), sends the change once with settings put system, and"
+            " reads the settings again. When the rotation is already the one asked"
+            " for, it sends no change. The rotation stays until somebody changes"
+            " it; after a change the text output names the command that puts it back."
+            " Exit 18 (state_failed) when the settings or the size cannot be read"
+            " before the change (nothing is changed then) or after it, or when"
+            " the rotation or its settings are not the ones asked for after it,"
+            " or the display is another one, as after folding a device."
+            " Exit 0 means"
+            " that the settings read are the ones asked for, not that the screen"
+            " turned: an app can fix its own rotation. Folding or unfolding a"
+            " device can change the settings again."
+        ),
+    )
+    _add_common_options(rotation, in_command=True)
+    rotation.add_argument(
+        "rotation",
+        metavar="ROTATION",
+        choices=ROTATIONS,
+        help=f"one of {', '.join(ROTATIONS)}",
     )
 
 
@@ -119,9 +152,11 @@ def _vibrate_ms(text: str) -> int:
 
 
 def _build_parser() -> _Parser:
-    """Return the parser of the `stateset` program: ``launch`` and ``vibrate``."""
+    """Return the parser of the `stateset` program: ``launch``, ``rotation`` and
+    ``vibrate``."""
     parser = _new_parser(PROGRAM, stateset.__version__)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     _add_launch_parser(commands.add_parser)
+    _add_rotation_parser(commands.add_parser)
     _add_vibrate_parser(commands.add_parser)
     return parser

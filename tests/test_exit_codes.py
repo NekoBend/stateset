@@ -40,6 +40,7 @@ TABLE = {
     "MultipleDevicesError": ("multiple_devices", 4),
     "MultipleElementsError": ("multiple_elements", 13),
     "ScreenshotFailedError": ("screenshot_failed", 16),
+    "StateFailedError": ("state_failed", 18),
     "UiprobeError": ("internal_error", 1),
 }
 

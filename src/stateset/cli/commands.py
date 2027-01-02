@@ -1,9 +1,10 @@
-"""The commands of ``stateset``: launch and vibrate."""
+"""The commands of ``stateset``: launch, rotation and vibrate."""
 
 from __future__ import annotations
 
 import argparse  # noqa: TC003 (the handlers take the parsed namespace)
 import re
+import shlex
 from datetime import UTC, datetime
 
 from adbwire._json import dumps
@@ -18,6 +19,14 @@ ACTION_SCHEMA = "uiprobe.action/1"
 
 
 _MAX_TIMEOUT_TEXT = 32
+
+
+# A word that needs no quotes in sh, cmd and PowerShell.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_.:=/-]+")
+
+
+# What one of these shells does not take as it is between double quotes.
+_NOT_IN_QUOTES = re.compile(r'["$`!\\\n]')
 
 
 _TIMEOUT_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
@@ -67,6 +76,62 @@ def _cmd_launch(args: argparse.Namespace) -> int:
         _emit(dumps(payload))
     else:
         _emit(f"launched {package}")
+    return 0
+
+
+def _quoted(word: str) -> str:
+    """Return `word` as one word of a command line.
+
+    Double quotes are read alike by sh, cmd and PowerShell, for a serial with a
+    space for example. A word with one of the characters of `_NOT_IN_QUOTES`, which
+    no serial or address is known to have, is quoted for sh.
+    """
+    if _PLAIN_WORD.fullmatch(word):
+        return word
+    if _NOT_IN_QUOTES.search(word):
+        return shlex.quote(word)
+    return f'"{word}"'
+
+
+def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -> str:
+    """The command that sets `rotation` on the same device, through the same
+    server: without these options it could mean another one. ``--adb`` is left
+    out: it chooses no device, and a path cannot be quoted alike for each shell."""
+    serial = device.serial
+    # A serial that starts with a hyphen has to stand in one word with the option.
+    chosen = [f"--serial={serial}"] if serial.startswith("-") else ["-s", serial]
+    # The server too, the default one as well: a variable set later could name
+    # another. `Device` has no public name for its address.
+    address = device._client.address  # noqa: SLF001
+    words = ["stateset", *chosen, "--adb-server", str(address)]
+    if not args.start_server:
+        words.append("--no-start-server")
+    return " ".join(_quoted(word) for word in [*words, "rotation", rotation])
+
+
+def _cmd_rotation(args: argparse.Namespace) -> int:
+    device = Device(
+        _single_serial(args),
+        adb_server=args.adb_server,
+        adb=args.adb,
+        start_server=args.start_server,
+    )
+    change = device.set_rotation(args.rotation)
+    if args.json:
+        payload: dict[str, object] = {
+            "schema": ACTION_SCHEMA,
+            "action": "rotation",
+            "before": change.before,
+            "after": change.after,
+            "changed": change.changed,
+            "device": {"serial": device.serial},
+        }
+        _emit(dumps(payload))
+    elif change.changed:
+        _emit(f"rotation: {change.before} -> {change.after}")
+        _emit(f"to put it back: {_rotation_command(args, device, change.before)}")
+    else:
+        _emit(f"rotation: {change.after} (no change)")
     return 0
 
 

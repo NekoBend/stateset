@@ -1,7 +1,8 @@
-"""The exception classes of stateset: it defines none of its own.
+"""The exception classes of stateset: it defines one, `StateFailedError`.
 
-Every error that stateset raises for the device is a class of `uiprobe.errors`
-or `adbwire.errors` (a bad argument is a `TypeError` or `ValueError`).
+Every other error that stateset raises for the device is a class of
+`uiprobe.errors` or `adbwire.errors` (a bad argument is a `TypeError` or
+`ValueError`).
 `stateset.InputFailedError` is adbwire's class, not one of `uiprobe.errors`.
 """
 
@@ -12,7 +13,8 @@ import types
 from pathlib import Path
 
 import stateset
-from adbwire.errors import InputFailedError
+from adbwire.errors import AdbwireError, InputFailedError
+from stateset.errors import StateFailedError
 from uiprobe import errors
 
 STATESET_DIR = Path(stateset.__file__).parent
@@ -29,7 +31,7 @@ def own_classes(module: types.ModuleType) -> set[type[BaseException]]:
     }
 
 
-def test_stateset_defines_no_exception_class() -> None:
+def test_stateset_defines_one_exception_class() -> None:
     files = sorted(STATESET_DIR.rglob("*.py"))
     assert len(files) > 8, files
     found = set()
@@ -38,7 +40,10 @@ def test_stateset_defines_no_exception_class() -> None:
         if parts[-1] == "__init__":
             parts.pop()
         found |= own_classes(importlib.import_module(".".join(parts)))
-    assert found == set()
+    assert found == {StateFailedError}
+    assert stateset.StateFailedError is StateFailedError
+    assert issubclass(StateFailedError, AdbwireError)
+    assert StateFailedError.code == "state_failed"
 
 
 def test_the_finder_sees_a_class_of_the_module_alone() -> None:

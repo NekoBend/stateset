@@ -2,21 +2,24 @@
 
 [![ci](https://github.com/NekoBend/stateset/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NekoBend/stateset/actions/workflows/ci.yml) [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![python](https://img.shields.io/badge/python-3.12%2B-blue)](#requirements)
 
-Start and stop Android apps and make a device vibrate, from the command line or
-from Python.
+Start and stop Android apps, set the rotation of the screen and make a device
+vibrate, from the command line or from Python.
 
 On an emulator or a test device, with a package that is installed there:
 
 ```console
 $ stateset -s emulator-5554 launch com.example.shop
 launched com.example.shop
+$ stateset -s emulator-5554 rotation landscape
+rotation: auto -> landscape
+to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 rotation auto
 $ stateset -s emulator-5554 vibrate --ms 200
 sent a 200 ms vibration (API 36): cmd vibrator_manager synced -B -d uiprobe oneshot 200
 ```
 
 - **Waits:** `launch` returns when the app is in front, or fails with a reason.
-- **No resending:** one call sends its stop, its start or its vibration at most once,
-  also when the reply is lost.
+- **No resending:** one call sends its stop, its start, its rotation change or its
+  vibration at most once, also when the reply is lost.
 - **Reads too:** in Python, the device object can also read the screen
   ([uiprobe](https://github.com/NekoBend/uiprobe)).
 
@@ -48,8 +51,9 @@ uv tool install git+https://github.com/NekoBend/stateset.git
 | --- | --- | --- |
 | start an app and wait until it is in front | `stateset -s SERIAL launch PACKAGE` | [commands.md](docs/commands.md#launching-an-app) |
 | stop it first, then start it | `stateset -s SERIAL launch PACKAGE --restart` | [commands.md](docs/commands.md#launching-an-app) |
+| fix the screen at a rotation, or let it follow the device again | `stateset -s SERIAL rotation landscape` | [commands.md](docs/commands.md#setting-the-rotation) |
 | make the device vibrate, for example to find it | `stateset -s SERIAL vibrate --ms 200` | [commands.md](docs/commands.md#making-the-device-vibrate) |
-| do the same from Python | `device.launch(PACKAGE)`, `device.vibrate(200)` | [python.md](docs/python.md) |
+| do the same from Python | `device.launch(PACKAGE)`, `device.set_rotation("landscape")`, `device.vibrate(200)` | [python.md](docs/python.md) |
 | only stop an app | `device.stop_app(PACKAGE)` (Python only) | [python.md](docs/python.md) |
 
 `SERIAL` is the serial of your test device, as the adb server that stateset uses
@@ -87,6 +91,10 @@ device.stop_app("com.example.shop")
   same options for the server ([how to get it](docs/installation.md)).
 - **`launch` checks which app is in front, not which screen it shows**
   ([what it checks](docs/commands.md#launching-an-app)).
+- **Exit 0 of `rotation` means that the settings are the ones asked for, not that
+  the screen turned.** It was tried on emulators (Android 7.0, 16, 17 and a
+  foldable with 17), not on a phone, a tablet that is built wide, or an app that
+  fixes its rotation ([limits](docs/commands.md#setting-the-rotation)).
 - **Exit 0 of `vibrate` does not prove that the device vibrated.** Silent mode, for
   example, can suppress it ([why](docs/commands.md#making-the-device-vibrate)).
 - **stateset may run `adb start-server`** when no server answers at the default
@@ -108,7 +116,7 @@ device.stop_app("com.example.shop")
 | Page | About |
 | --- | --- |
 | [installation.md](docs/installation.md) | the two ways to install, an older uiprobe, the dependencies |
-| [commands.md](docs/commands.md) | `launch` and `vibrate`: options, output, errors |
+| [commands.md](docs/commands.md) | `launch`, `rotation` and `vibrate`: options, output, errors |
 | [python.md](docs/python.md) | `stateset.Device` |
 | [safety.md](docs/safety.md) | what is sent, and the known limits |
 | [development.md](docs/development.md) | the checks, the tests, the rules of the source |

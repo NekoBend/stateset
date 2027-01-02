@@ -169,19 +169,19 @@ def test_vibrate_device_error_json(capsys, monkeypatch):
     assert json.loads(out)["error"]["details"]["reason"] == "duration_over_limit"
 
 
-def test_help_lists_only_launch_and_vibrate(capsys):
+def test_help_lists_only_launch_rotation_and_vibrate(capsys):
     assert cli.run(["--help"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("usage: stateset ")
-    assert "{launch,vibrate}" in out or "COMMAND" in out
-    for name in ("launch", "vibrate"):
+    assert "{launch,rotation,vibrate}" in out or "COMMAND" in out
+    for name in ("launch", "rotation", "vibrate"):
         assert f"\n    {name} " in out
     for name in ("tap", "swipe", "key", "type", "dump", "crawl", "devices", "tree"):
         assert f"\n    {name} " not in out
 
 
 def test_each_command_has_its_help(capsys):
-    for command in ("launch", "vibrate"):
+    for command in ("launch", "rotation", "vibrate"):
         assert cli.run([command, "--help"]) == 0
         assert capsys.readouterr().out.startswith(f"usage: stateset {command} ")
 
@@ -214,7 +214,7 @@ def test_another_command_is_an_invalid_choice(capsys, word):
     assert captured.err.startswith(
         f"stateset: error: argument COMMAND: invalid choice: {word!r}"
     )
-    for allowed in ("launch", "vibrate"):
+    for allowed in ("launch", "rotation", "vibrate"):
         assert allowed in captured.err
     assert captured.err.count("\n") == 1
 
