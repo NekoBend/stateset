@@ -94,13 +94,13 @@ class _Settings(NamedTuple):
 class _Read(NamedTuple):
     """One read of the rotation: the settings, and the words of this display.
 
-    `physical` is the display's own size, None when only a size that was set is
+    `size` is the display's own size, or the one that was set when only that is
     known. On a foldable it tells one posture from another.
     """
 
     settings: _Settings
     words: tuple[str, str, str, str]
-    physical: tuple[int, int] | None
+    size: tuple[int, int]
 
     @property
     def word(self) -> str:
@@ -108,9 +108,9 @@ class _Read(NamedTuple):
         return AUTO if self.settings.auto else self.words[self.settings.fixed or 0]
 
     def same_display(self, other: _Read) -> bool:
-        """Whether `other` was read from a display of the same physical size that
-        is upright or wide like this one."""
-        return (self.words, self.physical) == (other.words, other.physical)
+        """Whether `other` was read from a display of the same `size` that is
+        upright or wide like this one."""
+        return (self.words, self.size) == (other.words, other.size)
 
 
 def _check_rotation(rotation: object) -> str:
@@ -156,9 +156,9 @@ def _setting(lines: list[str], highest: int) -> tuple[int | None] | None:
 
 def _display(
     lines: list[str],
-) -> tuple[tuple[str, str, str, str], tuple[int, int] | None] | None:
-    """The words of the display and its physical size, from ``wm size``; None when
-    that cannot be read. The display's form is that of the size that was set, and
+) -> tuple[tuple[str, str, str, str], tuple[int, int]] | None:
+    """The words of the display and its size as in `_Read`, from ``wm size``; None
+    when that cannot be read. The display's form is that of the size that was set, and
     without one that of the physical size."""
     sizes: dict[str, tuple[int, int]] = {}
     for line in lines:
@@ -170,7 +170,7 @@ def _display(
     size = sizes.get("Override") or physical
     if size is None:
         return None
-    return _WIDE if size[0] > size[1] else _UPRIGHT, physical
+    return _WIDE if size[0] > size[1] else _UPRIGHT, physical or size
 
 
 def _parse(text: str) -> _Read | None:
@@ -293,7 +293,8 @@ class RotationChange:
     settings are read right before they are written; a change by somebody else
     between the two is overwritten, as Android has no request that does both. When
     the device is folded just then, the settings of the other posture may have been
-    written: that raises `StateFailedError` (``not_changed``).
+    written: the read after it raises `StateFailedError` (``not_changed``), unless
+    the device was unfolded again by then.
 
     When the block raised, its own error goes on, and an error of the putting
     back is added to it as a note, when its class takes one. Only a

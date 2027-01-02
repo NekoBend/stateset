@@ -262,6 +262,7 @@ UNREADABLE = {
     "zero-width": reply(size="Physical size: 0x640"),
     "zero-height": reply(size="Physical size: 320x0"),
     "only-override": reply(size="Override size: 0x0"),
+    "last-size-status": reply().removesuffix(b"0\n") + b"1\n",
     "two-sizes": reply(size="Physical size: 320x640\nPhysical size: 320x640"),
     "extra-line": reply(size="Physical size: 320x640\nmore"),
     "extra-value": reply(auto="1\n1"),
@@ -739,6 +740,40 @@ def test_a_fold_during_the_read_at_the_end_puts_nothing_back(fake_adb):
         pass
     assert info.value.details["reason"] == "unreadable_before"
     assert info.value.details["before"] == "reverse-landscape"
+    assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
+
+
+def test_a_fold_during_the_read_after_the_change_is_an_error(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies[2] = reply(auto="0", size_after=FOLDED)
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_rotation("portrait")
+    assert info.value.details["reason"] == "unreadable_after"
+
+
+def test_a_fold_during_the_read_after_the_change_back_is_an_error(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies[4] = reply(auto="0", fixed="3", size_after=FOLDED)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        pass
+    assert info.value.details["reason"] == "unreadable_after"
+
+
+def test_a_size_that_was_set_tells_displays_apart_when_it_is_alone(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies = {
+        1: reply(auto="0", fixed="3", size="Override size: 200x400"),
+        2: reply(auto="0", size="Override size: 200x400"),
+        3: reply(auto="0", size="Override size: 240x480"),
+    }
+    with (
+        pytest.raises(StateFailedError, match="the display changed meanwhile"),
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        pass
     assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
 
 

@@ -146,6 +146,7 @@ Connection and device errors keep their own codes. When it came while or after t
 - From Android 16, large screens may ignore the orientation that an app fixes.
 - Only the first display is meant.
 - A foldable keeps the rotation for each posture (seen on an emulator with Android 17). A change reaches only the present posture, and folding or unfolding applies what holds for the other one. Set the rotation again after folding or unfolding, and put it back in each posture in which you changed it.
+- stateset sees that a device was folded or unfolded by the size of the display, and only when it reads. A device that was folded and unfolded again between two reads is not noticed, and a change sent just then may have reached the other posture.
 - On a foldable, a change sent right after another one can be lost, although exit 0 was right when the settings were read. In one trial on an emulator, `landscape` right after `portrait` ended at `portrait` a moment later; in later trials of the same kind this did not happen again. Android writes `user_rotation` there by itself after some changes, which may be the reason. When it matters, leave a few seconds between two changes and look again.
 - Going back to `auto` does not put back the number that `user_rotation` held before.
 - `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
