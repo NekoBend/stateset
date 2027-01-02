@@ -26,7 +26,7 @@ classifiers = [
 dependencies = [
     "adbguest @ git+https://github.com/NekoBend/adbguest.git@52dbe9e9b03c69a9ed001f0ffc5286fb782bfff0",  # 0.1.0a1.dev0
     "adbwire @ git+https://github.com/NekoBend/adbwire.git@v0.1.0a2",
-    "uiprobe @ git+https://github.com/NekoBend/uiprobe.git@82b8f561f37db0993f6952bd929976a32ba103c3",  # 0.1.0a1.dev0
+    "uiprobe @ git+https://github.com/NekoBend/uiprobe.git@d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327",  # 0.1.0a1.dev0
 ]
 
 [project.scripts]

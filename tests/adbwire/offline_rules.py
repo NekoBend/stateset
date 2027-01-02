@@ -1,4 +1,4 @@
-# Copied from NekoBend/uiprobe, tests/adbwire/offline_rules.py, commit 82b8f561f37db0993f6952bd929976a32ba103c3.
+# Copied from NekoBend/uiprobe, tests/adbwire/offline_rules.py, commit d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327.
 """Static checks of a package's source: network, processes and files.
 
 They check which files import network and process modules, and flag each use of
