@@ -97,11 +97,11 @@ With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation"
 
 Android keeps the rotation in two system settings. With `accelerometer_rotation` 1 the screen follows the device; with 0 it is fixed at the number in `user_rotation` (0 to 3, quarter turns from the display's natural position).
 
-1. **Read** the display's size and both settings, in one request:
+1. **Read** both settings, with the display's size before and after them, in one request:
 
-   `wm size; echo uiprobe-exit:$?; settings get system accelerometer_rotation; echo uiprobe-exit:$?; settings get system user_rotation; echo uiprobe-exit:$?`
+   `wm size; echo uiprobe-exit:$?; settings get system accelerometer_rotation; echo uiprobe-exit:$?; settings get system user_rotation; echo uiprobe-exit:$?; wm size; echo uiprobe-exit:$?`
 
-   Every command must end with exit status 0. `accelerometer_rotation` must read `0`, `1` or `null`, and `user_rotation` `0` to `3` or `null`. `null` means not set, which Android takes as 0. `wm size` must print a `Physical size:` line, an `Override size:` line or both; the override size counts when there is one. Anything else stops here, and nothing that changes the device is sent.
+   Every command must end with exit status 0. `accelerometer_rotation` must read `0`, `1` or `null`, and `user_rotation` `0` to `3` or `null`. `null` means not set, which Android takes as 0. `wm size` must print a `Physical size:` line, an `Override size:` line or both; the override size counts when there is one. Both times it must print the same: otherwise the device may have been folded during the read, and a foldable keeps the settings for each posture. Anything else stops here, and nothing that changes the device is sent.
 
 2. **Compare.** When the rotation is already the one asked for, no change is sent.
 3. **Change**, in one request that is sent once and never resent. For a fixed rotation, with its number `N`:
@@ -112,7 +112,7 @@ Android keeps the rotation in two system settings. With `accelerometer_rotation`
 
    `settings put system accelerometer_rotation 1; echo uiprobe-exit:$?`
 
-4. **Read again** with the request of step 1. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written.
+4. **Read again** with the request of step 1. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written. The display must be the same as in step 1: the same physical size, and still upright or still wide.
 
 The number for a fixed rotation depends on whether the display is wide in its natural position (its width is larger than its height):
 
@@ -131,7 +131,7 @@ It exits with 18 (`state_failed`, `details.state` `rotation`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The rotation could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the rotation or its settings read after it are not the ones asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
+| `not_changed` | The change was sent, and the rotation or its settings read after it are not the ones asked for, or the display is another one, as after folding a device. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
 
 - `before` and `after` are one of `portrait`, `landscape`, `reverse-portrait`, `reverse-landscape` and `auto`.
 - `before_settings` and `after_settings` hold `accelerometer_rotation` and `user_rotation` as numbers, `null` when not set.

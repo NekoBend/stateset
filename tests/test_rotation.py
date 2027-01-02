@@ -170,7 +170,8 @@ def test_the_requests_word_for_word(fake_adb):
     assert sent(fake_adb) == [
         "wm size; echo uiprobe-exit:$?;"
         " settings get system accelerometer_rotation; echo uiprobe-exit:$?;"
-        " settings get system user_rotation; echo uiprobe-exit:$?",
+        " settings get system user_rotation; echo uiprobe-exit:$?;"
+        " wm size; echo uiprobe-exit:$?",
         "settings put system user_rotation 2 && settings put system"
         " accelerometer_rotation 0; echo uiprobe-exit:$?",
         READ,
@@ -228,9 +229,11 @@ def reply(
     fixed: str = "0",
     size: str = "Physical size: 320x640",
     status: tuple[int, int, int] = (0, 0, 0),
+    size_after: str | None = None,
 ) -> bytes:
     of_auto, of_fixed, of_size = status
-    parts = ((size, of_size), (auto, of_auto), (fixed, of_fixed))
+    last = size if size_after is None else size_after
+    parts = ((size, of_size), (auto, of_auto), (fixed, of_fixed), (last, of_size))
     return "".join(
         f"{text}\nuiprobe-exit:{code}\n" if text else f"uiprobe-exit:{code}\n"
         for text, code in parts
@@ -687,6 +690,16 @@ def test_with_leaves_the_rotation_of_another_posture(fake_adb, folded, now):
     assert (android.auto, android.fixed) == (0, 0)
 
 
+def test_with_puts_nothing_back_when_a_set_size_made_the_display_wide(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    with (
+        pytest.raises(StateFailedError, match="the display changed meanwhile"),
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        android.override_size = (640, 320)
+    assert (android.auto, android.fixed) == (0, 0)
+
+
 def test_with_sees_another_posture_behind_a_size_that_was_set(fake_adb):
     android = make(fake_adb, auto=0, fixed=3, override_size=(200, 400))
     with (
@@ -697,18 +710,65 @@ def test_with_sees_another_posture_behind_a_size_that_was_set(fake_adb):
     assert (android.auto, android.fixed) == (0, 0)
 
 
-def test_with_leaves_a_posture_that_came_during_the_first_read(fake_adb):
-    # Folded between the size and the settings: the size is that of the old
-    # posture, and everything after it belongs to the new one.
-    android = make(fake_adb, display=(300, 640), auto=0, fixed=0)
-    android.read_replies[1] = reply(auto="0", fixed="3")
+FOLDED = "Physical size: 300x640"
+MAY_BE_ANOTHER = (
+    "the display changed meanwhile, as when a device is folded or unfolded, and"
+    " another one may have been set"
+)
+
+
+@pytest.mark.parametrize("rotation", ["portrait", "landscape"])
+def test_a_fold_during_the_first_read_changes_nothing(fake_adb, rotation):
+    android = make(fake_adb, auto=0, fixed=0)
+    android.read_replies[1] = reply(auto="0", size_after=FOLDED)
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_rotation(rotation)
+    assert info.value.details["reason"] == "unreadable_before"
+    assert sent(fake_adb) == [READ]
+
+
+def test_a_fold_during_the_read_at_the_end_puts_nothing_back(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies[3] = reply(auto="0", size_after=FOLDED)
     with (
-        pytest.raises(StateFailedError, match="the display changed meanwhile"),
+        pytest.raises(
+            StateFailedError, match="; the rotation was not put back"
+        ) as info,
         connect(fake_adb).set_rotation("portrait"),
     ):
         pass
+    assert info.value.details["reason"] == "unreadable_before"
+    assert info.value.details["before"] == "reverse-landscape"
     assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
-    assert (android.auto, android.fixed) == (0, 0)
+
+
+def test_a_fold_before_the_change_is_an_error(fake_adb):
+    # Both postures are upright, and the folded one takes the change.
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies[2] = reply(auto="0", size=FOLDED)
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_rotation("portrait")
+    assert info.value.message == (
+        f"the change was sent, but {MAY_BE_ANOTHER}: now {described('portrait', 0, 0)},"
+        f" at first it was {described('reverse-landscape', 0, 3)}"
+    )
+    assert info.value.details["reason"] == "not_changed"
+
+
+def test_a_fold_before_the_change_back_is_an_error(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    android.read_replies[4] = reply(auto="0", fixed="3", size=FOLDED)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        pass
+    now = described("reverse-landscape", 0, 3)
+    assert info.value.message == (
+        f"the change back was sent, but {MAY_BE_ANOTHER}: now {now},"
+        f" at first it was {now}"
+    )
+    assert info.value.details["reason"] == "not_changed"
 
 
 def test_with_puts_back_when_only_a_size_of_the_same_form_was_set(fake_adb):

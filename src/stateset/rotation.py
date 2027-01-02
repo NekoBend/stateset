@@ -54,13 +54,13 @@ _PUT: Final = "settings put system "
 _DELETE: Final = "settings delete system "
 
 
-# The one read: the display's size and both settings, each with its exit status.
-# The size comes first. When a foldable is folded during the read, the size is then
-# that of the old posture, and the next read shows another one; read last, it could
-# make the settings of the old posture look like those of the new one.
+# The one read: both settings between two readings of the display's size, each with
+# its exit status. A foldable keeps the settings for each posture: only when the two
+# sizes are the same do the settings belong to that display.
 _READ_COMMAND: Final = (
     f"wm size{_EXIT_SUFFIX};"
-    f" {_GET}{_AUTO_KEY}{_EXIT_SUFFIX}; {_GET}{_FIXED_KEY}{_EXIT_SUFFIX}"
+    f" {_GET}{_AUTO_KEY}{_EXIT_SUFFIX}; {_GET}{_FIXED_KEY}{_EXIT_SUFFIX};"
+    f" wm size{_EXIT_SUFFIX}"
 )
 
 
@@ -174,9 +174,10 @@ def _display(
 
 
 def _parse(text: str) -> _Read | None:
-    """Read the reply to `_READ_COMMAND`; None when any part of it is unclear."""
+    """Read the reply to `_READ_COMMAND`; None when any part of it is unclear, also
+    when the display changed during the read."""
     sections = _sections(text)
-    if sections is None or len(sections) != 3:
+    if sections is None or len(sections) != 4 or sections[0] != sections[3]:
         return None
     display = _display(sections[0])
     auto, fixed = _setting(sections[1], 1), _setting(sections[2], 3)
@@ -286,11 +287,13 @@ class RotationChange:
     once, also when the block raised. They are left alone when nothing had been
     changed, when one of them is no longer what `Device.set_rotation` left, and
     when the display is another one, as after folding a device: its physical size
-    differs, or it is wide and was upright, or the other way round. Then
+    differs, or it is wide and was upright, or the other way round (by the size
+    that was set, when there is one). Then
     `StateFailedError` (``changed_meanwhile``) says what they are now. The
     settings are read right before they are written; a change by somebody else
-    between the two is overwritten, and folding the device just then is not
-    noticed, as Android has no request that does both.
+    between the two is overwritten, as Android has no request that does both. When
+    the device is folded just then, the settings of the other posture may have been
+    written: that raises `StateFailedError` (``not_changed``).
 
     When the block raised, its own error goes on, and an error of the putting
     back is added to it as a note, when its class takes one. Only a
@@ -355,15 +358,16 @@ class _RotationMixin(_StateSetState):
             with device.set_rotation("landscape"):
                 ...
 
-        1. ``wm size``, ``accelerometer_rotation`` and ``user_rotation`` are
-           read in one request. When one of them cannot be read, nothing is
-           sent that changes the device.
+        1. ``accelerometer_rotation`` and ``user_rotation`` are read in one
+           request, with ``wm size`` before and after them. When one of them
+           cannot be read or the two sizes differ, nothing is sent that changes
+           the device.
         2. When the rotation is already the one asked for, nothing more is sent.
         3. The change is sent in one request, once, and never resent: the number
            in ``user_rotation``, then 0 in ``accelerometer_rotation``; for
            ``auto`` only 1 in ``accelerometer_rotation``.
         4. They are read again. The rotation has to be the one asked for and, for a
-           fixed one, both settings the ones written.
+           fixed one, both settings the ones written, on the same display.
 
         This checks the settings, not the screen: an app that fixes its own
         rotation does not turn, and cars and TVs may ignore the settings. Only
@@ -376,7 +380,8 @@ class _RotationMixin(_StateSetState):
             StateFailedError: The rotation could not be read before
                 (``unreadable_before``, no change sent) or after the change
                 (``unreadable_after``), or it or its settings are not the
-                ones asked for after it (``not_changed``).
+                ones asked for after it, or the display changed meanwhile
+                (``not_changed``).
             AdbError: The adb protocol or a command failed. When it came
                 while or after the change was sent, the message says that the
                 rotation may have changed, and ``details`` hold
@@ -451,8 +456,8 @@ class _RotationMixin(_StateSetState):
         back: bool = False,
     ) -> _Read:
         """Send `command` once and return the rotation read after it, for which
-        `is_right` has to hold. `before` is the rotation at first; `back` says
-        that the command puts it back."""
+        `is_right` has to hold, on the same display. `before` is the rotation at
+        first; `back` says that the command puts it back."""
         name = "the change back" if back else "the change"
         sent: list[str] = []
         try:
@@ -473,10 +478,16 @@ class _RotationMixin(_StateSetState):
                 f" at first it was {_described(before)}"
             )
             raise _state_failed("unreadable_after", msg, before=before, output=reply)
-        if not is_right(after, answer):
+        same_display = after.same_display(before)
+        if not same_display or not is_right(after, answer):
+            what = (
+                "the rotation or its settings are not the ones asked for"
+                if same_display
+                else "the display changed meanwhile, as when a device is folded or"
+                " unfolded, and another one may have been set"
+            )
             msg = (
-                f"{name} was sent, but the rotation or its settings are not the"
-                " ones asked for:"
+                f"{name} was sent, but {what}:"
                 f" now {_described(after)}, at first it was {_described(before)}"
             )
             output = "" if answer.strip() == _DONE else answer
