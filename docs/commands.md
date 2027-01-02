@@ -126,7 +126,7 @@ Connection and device errors keep their own codes. When one came while or after 
 - Android stores any text in these settings, also one that is no number (seen on emulators). When another program wrote such a text or a factor above 10, stateset cannot read it (`unreadable_before`) and does not change it; `adb -s SERIAL shell settings put global NAME 1.0` does, for that setting and device and through the same adb server.
 - On a device where a setting was not there, the printed command leaves it at 1.0, which counts the same.
 - When somebody deletes one of the settings, Android goes on with the factor that it had (seen on emulators with Android 7.0 and 16). stateset then reads it as 1.0. `animations off` and then `animations on` makes it so.
-- It was tried on emulators (Android 7.0, 16 and 17), not on a phone. On two of them (7.0 and 16) the start of an app was watched: with `off` its screen stood still sooner than with `on`, and with factors of 10 much later.
+- It was tried on emulators (Android 7.0, 16 and 17), not on a phone. The start of an app was watched there: with factors of 10 its screen moved much longer than with `on`, and with `off` (watched on 7.0 and 16) less long.
 - When another device takes over the serial while the command runs, for example another emulator on the same port, stateset does not notice it.
 
 ## Setting the dark mode

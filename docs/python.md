@@ -199,7 +199,7 @@ It is `stateset animations` (see [Turning the animations off](commands.md#turnin
 
 ### Arguments of set_animations()
 
-- `animations` is a `str`: `"off"`, `"on"` or three factors with commas between them, for windows, for the change from one screen to another and for the animations of apps. Each is a plain decimal number from 0 to `stateset.MAX_ANIMATION_SCALE` (10), with at most 32 characters.
+- `animations` is a `str`: `"off"`, `"on"` or three factors with commas between them, for windows, for the change from one screen to another and for the animations of apps. Each is a plain decimal number from 0 to `stateset.MAX_ANIMATION_SCALE` (10), with at most 32 characters. It is written without needless zeros and with at least one digit behind the point: `01.50` as `1.5`, `2` as `2.0`.
 - Another type raises `TypeError`, and another text raises `ValueError`, before the adb server is contacted.
 
 The requests are listed in [What animations reads and sends](commands.md#what-animations-reads-and-sends).
@@ -208,7 +208,7 @@ The requests are listed in [What animations reads and sends](commands.md#what-an
 
 - The three settings are read, written back with the texts that they had, once, in one request, and read again, also when the block raised. One that was not there becomes 1.0: when a setting is deleted, Android goes on with the factor that it had.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- When one of the settings no longer holds the text that `set_animations()` wrote (`0.0` for `off`, `1.0` for `on`), also when somebody wrote the same number in another way, all three are left as they are, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When one of the settings no longer holds the text that `set_animations()` wrote (`0.0` for `off`, `1.0` for `on`), also when somebody wrote the same number in another way, all three are left as they are, and `StateFailedError` (`changed_meanwhile`) is raised. When one of them cannot be read, for example because it is no number, they are left too, with `unreadable_before`. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - When `set_animations()` itself raised, the block is not entered and nothing is put back.
 

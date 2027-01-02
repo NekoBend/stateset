@@ -281,6 +281,22 @@ def test_a_number_at_an_edge_is_accepted(fake_adb, value, factor):
     assert android.scales == (factor,) * 3
 
 
+# More digits than a Python float keeps.
+FINE = "1.0000000000000001"
+
+
+def test_every_digit_of_a_factor_counts(capsys, fake_adb):
+    android = make(fake_adb)
+    change = connect(fake_adb).set_animations(f"{FINE},1,1")
+    assert (change.before, change.after) == ("on", f"{FINE},1.0,1.0")
+    assert sent(fake_adb) == [READ, write(FINE, "1.0", "1.0"), READ]
+    code, out, err = invoke(capsys, fake_adb, "animations", "on")
+    assert (code, err) == (0, "")
+    assert out.startswith(f"animations: {FINE},1.0,1.0 -> on\n")
+    assert out.endswith(f' animations "{FINE},1.0,1.0"\n')
+    assert android.scales == ON
+
+
 # --- a reply that cannot be read ---
 
 
@@ -346,6 +362,16 @@ def test_an_unreadable_reply_after_says_what_was_before(fake_adb, name):
     assert sent(fake_adb) == [READ, write(*OFF), READ]
 
 
+@pytest.mark.parametrize("number", [1, 2])
+def test_the_whole_reply_that_cannot_be_read_is_in_the_details(fake_adb, number):
+    android = make(fake_adb)
+    android.read_replies[number] = UNREADABLE["text"]
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_animations("off")
+    lines = ("1.0", "uiprobe-exit:0", "1.0", "uiprobe-exit:0", "fast", "uiprobe-exit:0")
+    assert info.value.details["output"] == r"\n".join(lines)
+
+
 # --- a change that did not work ---
 
 
@@ -385,11 +411,22 @@ def test_a_write_that_did_not_take_all_is_not_changed(fake_adb, parts, now, word
     assert sent(fake_adb) == [READ, write(*OFF), READ]
 
 
-@pytest.mark.parametrize("text", ["1.0", "0", None])
+@pytest.mark.parametrize(
+    ("old", "value", "wanted", "text"),
+    [
+        (ON, "off", OFF, "1.0"),
+        (ON, "off", OFF, "0"),
+        (ON, "off", OFF, None),
+        # Not there counts as 1.0 before a change, but it is not what was written.
+        (OFF, "on", ON, None),
+    ],
+)
 @pytest.mark.parametrize("other", [0, 1, 2])
-def test_one_setting_without_the_written_text_is_not_changed(fake_adb, other, text):
-    android = make(fake_adb)
-    now = tuple(text if at == other else "0.0" for at in range(3))
+def test_one_setting_without_the_written_text_is_not_changed(
+    fake_adb, other, old, value, wanted, text
+):
+    android = make(fake_adb, old)
+    now = tuple(text if at == other else one for at, one in enumerate(wanted))
 
     def rewrite(kind: str) -> None:
         if kind == "write":
@@ -397,7 +434,7 @@ def test_one_setting_without_the_written_text_is_not_changed(fake_adb, other, te
 
     android.after_request = rewrite
     with pytest.raises(StateFailedError) as info:
-        connect(fake_adb).set_animations("off")
+        connect(fake_adb).set_animations(value)
     assert info.value.details["reason"] == "not_changed"
     assert info.value.details["after_settings"] == settings(*now)
 
@@ -541,6 +578,20 @@ def test_with_leaves_settings_that_were_changed_meanwhile(fake_adb, now, word):
     }
     assert android.scales == now
     assert sent(fake_adb) == [READ, write(*OFF), READ, READ]
+
+
+@pytest.mark.parametrize("other", [0, 1, 2])
+def test_with_leaves_a_setting_that_was_deleted_after_on(fake_adb, other):
+    android = make(fake_adb, OFF)
+    now = tuple(None if at == other else "1.0" for at in range(3))
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_animations("on"),
+    ):
+        android.window, android.transition, android.animator = now
+    assert info.value.details["reason"] == "changed_meanwhile"
+    assert android.scales == now
+    assert sent(fake_adb) == [READ, write(*ON), READ, READ]
 
 
 def test_with_leaves_a_setting_with_a_carriage_return(fake_adb):
@@ -800,5 +851,6 @@ def test_cli_the_help_names_the_values(capsys, monkeypatch):
     assert (
         f"for example 1.0,0.5,1.0; each a plain decimal number from 0 to {TOP}," in text
     )
+    assert "at most 32 characters, with a digit on each side of a decimal point" in text
     for key in KEYS:
         assert key in text
