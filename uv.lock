@@ -9,8 +9,8 @@ source = { git = "https://github.com/NekoBend/adbguest.git?rev=52dbe9e9b03c69a9e
 
 [[package]]
 name = "adbwire"
-version = "0.1.0a2"
-source = { git = "https://github.com/NekoBend/adbwire.git?rev=v0.1.0a2#13afa2ff69147a1beade9d7d19a9d1162163a61c" }
+version = "0.1.0a3"
+source = { git = "https://github.com/NekoBend/adbwire.git?rev=v0.1.0a3#cb1637632f5c11afc2a48fa33b61ee5ca370426a" }
 
 [[package]]
 name = "colorama"
@@ -118,8 +118,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "adbguest", git = "https://github.com/NekoBend/adbguest.git?rev=52dbe9e9b03c69a9ed001f0ffc5286fb782bfff0" },
-    { name = "adbwire", git = "https://github.com/NekoBend/adbwire.git?rev=v0.1.0a2" },
-    { name = "uiprobe", git = "https://github.com/NekoBend/uiprobe.git?rev=d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327" },
+    { name = "adbwire", git = "https://github.com/NekoBend/adbwire.git?rev=v0.1.0a3" },
+    { name = "uiprobe", git = "https://github.com/NekoBend/uiprobe.git?rev=065fc8cad5ffe7bbbb172d54966f526cfe6256ad" },
 ]
 
 [package.metadata.requires-dev]
@@ -157,7 +157,7 @@ wheels = [
 [[package]]
 name = "uiprobe"
 version = "0.1.0a1.dev0"
-source = { git = "https://github.com/NekoBend/uiprobe.git?rev=d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327#d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327" }
+source = { git = "https://github.com/NekoBend/uiprobe.git?rev=065fc8cad5ffe7bbbb172d54966f526cfe6256ad#065fc8cad5ffe7bbbb172d54966f526cfe6256ad" }
 dependencies = [
     { name = "adbwire" },
 ]

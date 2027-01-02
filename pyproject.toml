@@ -25,8 +25,8 @@ classifiers = [
 # cannot be installed from two places.
 dependencies = [
     "adbguest @ git+https://github.com/NekoBend/adbguest.git@52dbe9e9b03c69a9ed001f0ffc5286fb782bfff0",  # 0.1.0a1.dev0
-    "adbwire @ git+https://github.com/NekoBend/adbwire.git@v0.1.0a2",
-    "uiprobe @ git+https://github.com/NekoBend/uiprobe.git@d1c197582cbaf58eb6c89ddc6c2d2cbbf8420327",  # 0.1.0a1.dev0
+    "adbwire @ git+https://github.com/NekoBend/adbwire.git@v0.1.0a3",
+    "uiprobe @ git+https://github.com/NekoBend/uiprobe.git@065fc8cad5ffe7bbbb172d54966f526cfe6256ad",  # 0.1.0a1.dev0
 ]
 
 [project.scripts]
