@@ -103,7 +103,7 @@ With `--json` the result is `{"schema": "uiprobe.action/1", "action": "dark-mode
 
    `cmd uimode night WORD; echo uiprobe-exit:$?`
 
-4. **Read again** with the request of step 1. The dark mode must be the one asked for. Android reports success also when it refused the change, so this read decides.
+4. **Read again** with the request of step 1. The dark mode must be the one asked for, and the API level the same as before. Android reports success also when it refused the change, so this read decides.
 
 | `MODE` | Android's `WORD` |
 | --- | --- |
@@ -122,7 +122,7 @@ It exits with 18 (`state_failed`, `details.state` `dark-mode`) in these cases:
 | `unsupported` | This Android does not have the dark mode or the value asked for. Nothing that changes the device was sent. | `api_level` |
 | `unreadable_before` | The dark mode could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the dark mode could not be read after it. The device may have changed. | `before`, `output` |
-| `not_changed` | The change was sent, and the dark mode read after it is not the one asked for. | `before`, `after`; `output` when the change did not report success |
+| `not_changed` | The change was sent, and the dark mode read after it is not the one asked for, or a device of another API level answered. | `before`, `after`; `output` when the change did not report success. For another API level instead of `output`: `before_api_level`, `after_api_level` |
 
 `before`, `after` and `output` are as in [Errors of rotation](#errors-of-rotation), with the values of `MODE`.
 
@@ -136,6 +136,8 @@ Connection and device errors keep their own codes. When one came while or after 
 - An app that is open can build its screen anew when the look changes.
 - Android 10 refuses the change until the device's first setup is finished (`not_changed`).
 - Cars are not meant: Android may not keep the setting there.
+- When another device takes over the serial while the command runs, for example another emulator on the same port, stateset notices it only by another API level.
+- It was tried on emulators (Android 16 and 17, and the refusal on 7.0), not on a phone. What holds for Android 10 to 15 was read from Android's source.
 
 ## Setting the rotation
 

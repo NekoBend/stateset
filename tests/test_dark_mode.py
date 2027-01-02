@@ -264,6 +264,39 @@ def test_an_unreadable_value_after_says_what_was_before(fake_adb, name):
     assert sent(fake_adb) == [READ, ON, READ]
 
 
+def test_a_third_value_after_the_change_is_not_changed(fake_adb):
+    android = make(fake_adb)
+    android.read_replies[2] = reply(mode="Night mode: auto")
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_dark_mode("on")
+    assert info.value.details == {
+        "state": "dark-mode",
+        "reason": "not_changed",
+        "before": "off",
+        "after": "auto",
+    }
+    assert sent(fake_adb) == [READ, ON, READ]
+
+
+def test_another_api_level_after_the_change_is_an_error(fake_adb):
+    android = make(fake_adb)
+    android.read_replies[2] = reply("32", "Night mode: yes")
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_dark_mode("on")
+    assert info.value.message == (
+        "the change was sent, but another device answers under this serial: its API"
+        " level is 32 and its dark mode on, at first they were 36 and off"
+    )
+    assert info.value.details == {
+        "state": "dark-mode",
+        "reason": "not_changed",
+        "before": "off",
+        "after": "on",
+        "before_api_level": 36,
+        "after_api_level": 32,
+    }
+
+
 def test_an_old_level_after_the_change_is_unreadable(fake_adb):
     android = make(fake_adb)
     android.read_replies[2] = reply("28")
@@ -403,6 +436,51 @@ def test_with_leaves_a_value_that_was_changed_meanwhile(fake_adb):
     assert sent(fake_adb) == [READ, ON, READ, READ]
 
 
+@pytest.mark.parametrize("start", ["no", "custom_bedtime"])
+def test_with_sends_nothing_to_a_device_of_another_api_level(fake_adb, start):
+    android = make(fake_adb, start=start)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_dark_mode("on") as change,
+    ):
+        android.level = 32
+    assert info.value.message == (
+        "the dark mode was not put back: another device answers under this serial:"
+        " its API level is 32 and its dark mode on, at first they were 36 and"
+        f" {change.before}"
+    )
+    assert info.value.details == {
+        "state": "dark-mode",
+        "reason": "changed_meanwhile",
+        "before": change.before,
+        "after": "on",
+        "before_api_level": 36,
+        "after_api_level": 32,
+    }
+    assert sent(fake_adb) == [READ, ON, READ, READ]
+
+
+@pytest.mark.parametrize("answer", [b"garbage\n", Reset()], ids=["text", "reset"])
+def test_a_read_that_fails_after_the_putting_back(fake_adb, answer):
+    android = make(fake_adb)
+    android.read_replies[4] = answer
+    error = StateFailedError if isinstance(answer, bytes) else AdbError
+    with pytest.raises(error) as info, connect(fake_adb).set_dark_mode("on"):
+        pass
+    details = info.value.details
+    assert details["before"] == "off"
+    if isinstance(answer, bytes):
+        assert details["reason"] == "unreadable_after"
+        assert info.value.message == (
+            "the change back was sent, but the dark mode could not be read after it;"
+            " at first it was off"
+        )
+    else:
+        assert details["may_have_changed"] is True
+        assert info.value.message.endswith(MAY_BE_BACK)
+    assert sent(fake_adb) == [READ, ON, READ, READ, OFF, READ]
+
+
 @pytest.mark.parametrize("fault", ["dropped", "ignored", "unreadable"])
 def test_the_error_of_the_block_goes_on_when_putting_back_fails(fake_adb, fault):
     android = make(fake_adb)
@@ -524,6 +602,21 @@ def test_cli_an_old_android_exits_with_18(capsys, fake_adb):
     assert err.startswith(
         "stateset: error: the dark mode needs Android 10 (API 29) or newer"
     )
+
+
+def test_cli_json_of_a_failure(capsys, fake_adb):
+    make(fake_adb, level=28)
+    code, out, err = invoke(capsys, fake_adb, "dark-mode", "on", "--json")
+    assert (code, err) == (18, "")
+    assert json.loads(out) == {
+        "schema": "uiprobe.error/1",
+        "error": {
+            "code": "state_failed",
+            "message": "the dark mode needs Android 10 (API 29) or newer, and this"
+            " device has API 28; nothing was changed",
+            "details": {"state": "dark-mode", "reason": "unsupported", "api_level": 28},
+        },
+    }
 
 
 def test_cli_the_help_names_every_value(capsys, monkeypatch):

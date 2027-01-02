@@ -37,8 +37,8 @@ def _add_dark_mode_parser(add_parser: Callable[..., _Parser]) -> None:
             " or when the value cannot be read after the change or is not the one"
             " asked for. Exit 0 means that the value read is the one asked for,"
             " not that the screen is dark or light: an app can have no dark look,"
-            " battery saver keeps the device dark, and auto, schedule and bedtime"
-            " can change the look only once the screen is off."
+            " battery saver keeps the device dark, and with auto, schedule and"
+            " bedtime Android can wait with the new look until the screen is off."
         ),
     )
     _add_common_options(dark_mode, in_command=True)

@@ -206,13 +206,14 @@ The requests are listed in [What dark-mode reads and sends](commands.md#what-dar
 
 - The dark mode is read, set to the old one, once, and read again, also when the block raised.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- When the dark mode is no longer the one that `set_dark_mode()` left, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the dark mode is no longer the one that `set_dark_mode()` left, or when a device of another API level answers, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- Another device that took over the serial in the block is noticed only by its API level: another one of the same level gets the change back when it has the dark mode that was set. A [pinned](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md#what-the-pin-does-not-see) `Device` notices more.
 - When `set_dark_mode()` itself raised, the block is not entered and nothing is put back.
 
 ### Errors of set_dark_mode()
 
-`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-dark-mode), and one more at the end of a `with` block: `changed_meanwhile`, with `before` (before the block) and `after` (now). There, `before` is always the dark mode before the block. When it cannot be read there before the change back, the message goes on with `; the dark mode was not put back`, and `details` also hold `before`.
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-dark-mode), and one more at the end of a `with` block: `changed_meanwhile`, with `before` (before the block) and `after` (now), and for another API level also `before_api_level` and `after_api_level`. There, `before` is always the dark mode before the block. When it cannot be read there before the change back, the message goes on with `; the dark mode was not put back`, and `details` also hold `before`.
 
 `AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the dark mode may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
 

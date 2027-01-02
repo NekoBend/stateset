@@ -5,8 +5,9 @@ Read from Android's source, versions 9 to 17: without a value it prints ``Night
 mode: `` and the present one; with a value it sets that one and prints what
 holds then. It ends with 0 also when the device refused the change, so the value
 has to be read again. ``on`` and ``off`` take effect at once. The other three
-follow a clock; while the screen is on, Android waits with their effect until it
-is off.
+follow a clock; while the screen is on, Android can wait with their effect until
+it is off. Tried on emulators at API 36 and 37; at API 24 the command does not
+exist.
 """
 
 from __future__ import annotations
@@ -146,6 +147,24 @@ def _first(before: str) -> tuple[str, dict[str, object], str]:
     return "the dark mode", {"state": "dark-mode", "before": before}, before
 
 
+def _another_device(first: _Read, now: _Read) -> str:
+    """What is said when `now` was read from a device of another API level."""
+    return (
+        f"another device answers under this serial: its API level is {now.api_level}"
+        f" and its dark mode {now.word}, at first they were {first.api_level} and"
+        f" {first.word}"
+    )
+
+
+def _other_device(
+    reason: str, message: str, first: _Read, now: _Read
+) -> StateFailedError:
+    """The failure for a read `now` from a device of another API level."""
+    error = _state_failed(reason, message, before=first.word, after=now.word)
+    levels = {"before_api_level": first.api_level, "after_api_level": now.api_level}
+    return StateFailedError(error.message, details={**error.details, **levels})
+
+
 class DarkModeChange(_StateChange):
     """What `Device.set_dark_mode` did; with ``with`` it puts the old one back.
 
@@ -157,10 +176,11 @@ class DarkModeChange(_StateChange):
 
     At the end of a ``with`` block the old one is set again, once, also when the
     block raised. It is left alone when nothing had been changed, and when it is
-    no longer the one that `Device.set_dark_mode` left: then `StateFailedError`
-    (``changed_meanwhile``) says what it is now. It is read right before it is
-    set; a change by somebody else between the two is overwritten, as Android has
-    no request that does both.
+    no longer the one that `Device.set_dark_mode` left or a device of another API
+    level answers, as after another emulator took the serial: then
+    `StateFailedError` (``changed_meanwhile``) says what it is now. It is read
+    right before it is set; a change by somebody else between the two is
+    overwritten, as Android has no request that does both.
 
     When the block raised, its own error goes on, and an error of the putting
     back is added to it as a note, when its class takes one. Only a
@@ -199,12 +219,13 @@ class _DarkModeMixin(_ChangeMixin):
         2. When the dark mode is already the one asked for, nothing more is sent.
         3. The change, ``cmd uimode night`` with Android's word for `mode`, is
            sent once and never resent.
-        4. The dark mode is read again and has to be the one asked for.
+        4. Both are read again. The dark mode has to be the one asked for, and the
+           API level the same as before.
 
         This checks the setting, not the screen: an app without a dark look
         stays light, and battery saver keeps the device dark. ``auto``,
-        ``schedule`` and ``bedtime`` can change the look only once the screen
-        is off.
+        ``schedule`` and ``bedtime`` can wait with the new look until the
+        screen is off.
 
         Raises:
             TypeError: `mode` is not a str.
@@ -237,10 +258,10 @@ class _DarkModeMixin(_ChangeMixin):
         before = self._dark_mode_before(reply)
         if before.word == word:
             return DarkModeChange(word, word, None)
-        self._change_dark_mode(before, word, before.word)
+        self._change_dark_mode(before, word)
 
         def restore() -> None:
-            self._restore_dark_mode(before.word, word)
+            self._restore_dark_mode(before, word)
 
         return DarkModeChange(before.word, word, restore)
 
@@ -256,55 +277,64 @@ class _DarkModeMixin(_ChangeMixin):
             raise _state_failed("unreadable_before", msg, output=reply)
         return read
 
-    def _change_dark_mode(
-        self, now: _Read, word: str, first: str, *, back: bool = False
-    ) -> None:
-        """Set `word` once on the device of `now` and check it. `first` is the dark
-        mode at first; `back` says that the command puts it back."""
+    def _change_dark_mode(self, first: _Read, word: str, *, back: bool = False) -> None:
+        """Set `word` once and check it. `first` is the dark mode at first; `back`
+        says that the command puts it back."""
         name = "the change back" if back else "the change"
         sent: list[str] = []
         try:
-            answer = self._send_change(_set_command(now, word), sent)
+            answer = self._send_change(_set_command(first, word), sent)
             if not _succeeded(answer):
                 self._doubt(StateFailedError("the change did not report success"))
             reply = self._dark_mode_reply()
         except AdbwireError as error:
+            state = _first(first.word)
             if sent:
-                raise _may_have_changed(error, *_first(first), back=back) from error
+                raise _may_have_changed(error, *state, back=back) from error
             if back:
-                raise _not_put_back(error, *_first(first)) from error
+                raise _not_put_back(error, *state) from error
             raise
         after = _parse(reply)
         if after is None:
             msg = (
                 f"{name} was sent, but the dark mode could not be read after it;"
-                f" at first it was {first}"
+                f" at first it was {first.word}"
             )
-            raise _state_failed("unreadable_after", msg, before=first, output=reply)
+            raise _state_failed(
+                "unreadable_after", msg, before=first.word, output=reply
+            )
+        if after.api_level != first.api_level:
+            msg = f"{name} was sent, but {_another_device(first, after)}"
+            raise _other_device("not_changed", msg, first, after)
         if after.word != word:
             msg = (
                 f"{name} was sent, but the dark mode is not the one asked for:"
-                f" now {after.word}, at first it was {first}"
+                f" now {after.word}, at first it was {first.word}"
             )
             raise _state_failed(
                 "not_changed",
                 msg,
-                before=first,
+                before=first.word,
                 after=after.word,
                 output="" if _succeeded(answer) else answer,
             )
 
-    def _restore_dark_mode(self, first: str, left: str) -> None:
-        """Set `first` again, if the dark mode is still the one that
-        `set_dark_mode` `left`."""
+    def _restore_dark_mode(self, first: _Read, left: str) -> None:
+        """Set the dark mode of `first` again, if it is still the one that
+        `set_dark_mode` `left`, on a device of the same API level."""
         try:
             now = self._dark_mode_before(self._dark_mode_reply())
         except AdbwireError as error:
-            raise _not_put_back(error, *_first(first)) from error
+            raise _not_put_back(error, *_first(first.word)) from error
+        if now.api_level != first.api_level:
+            msg = f"the dark mode was not put back: {_another_device(first, now)}"
+            raise _other_device("changed_meanwhile", msg, first, now)
         if now.word != left:
             msg = (
                 "the dark mode was changed meanwhile and is left as it is:"
-                f" now {now.word}, at first it was {first}"
+                f" now {now.word}, at first it was {first.word}"
             )
-            raise _state_failed("changed_meanwhile", msg, before=first, after=now.word)
-        self._change_dark_mode(now, first, first, back=True)
+            raise _state_failed(
+                "changed_meanwhile", msg, before=first.word, after=now.word
+            )
+        self._change_dark_mode(first, first.word, back=True)
