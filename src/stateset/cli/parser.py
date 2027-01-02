@@ -48,8 +48,9 @@ def _add_animations_parser(add_parser: Callable[..., _Parser]) -> None:
         help=(
             "off, on (the normal length, 1.0) or three factors with commas between"
             " them, for windows, for the change from one screen to another and for"
-            " the animations of apps, for example 1.0,0.5,1.0; each from 0 to"
-            f" {MAX_ANIMATION_SCALE}"
+            " the animations of apps, for example 1.0,0.5,1.0; each a plain"
+            f" decimal number from 0 to {MAX_ANIMATION_SCALE}, at most 32 characters,"
+            " with a digit on each side of a decimal point"
         ),
     )
 

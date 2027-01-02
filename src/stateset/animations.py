@@ -62,10 +62,15 @@ _WORDS: Final = {"off": ("0.0",) * 3, "on": (_NORMAL,) * 3}
 _NUMBER: Final = re.compile(r"(?=.{1,32}\Z)([0-9]+)(?:\.([0-9]+))?")
 
 
+# A carriage return and a line feed, together or alone.
+_LINE_END: Final = re.compile(r"\r\n|\r|\n")
+
+
 # What a value has to be, for a message.
 _FORM: Final = (
     "on, off or three plain decimal numbers from 0 to"
-    f" {MAX_ANIMATION_SCALE} with commas between them, such as 1.0,0.5,1.0"
+    f" {MAX_ANIMATION_SCALE} (each at most 32 characters) with commas between them,"
+    " such as 1.0,0.5,1.0"
 )
 
 
@@ -138,7 +143,10 @@ def _check_animations(animations: object) -> _Scales:
 
 
 def _parse(reply: str) -> _Scales | None:
-    """Read the reply to `_READ_COMMAND`; None when any part of it is unclear."""
+    """Read the reply to `_READ_COMMAND`; None when any part of it is unclear, also
+    when a setting holds a carriage return: it would be lost at the end of a line."""
+    if "\r" in reply and set(_LINE_END.findall(reply)) != {"\r\n"}:
+        return None
     sections = _sections(reply)
     if sections is None or [len(lines) for lines in sections] != [1] * len(_KEYS):
         return None

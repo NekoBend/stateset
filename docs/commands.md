@@ -83,10 +83,10 @@ to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 animat
 $ stateset -s emulator-5554 animations off
 animations: off (no change)
 $ stateset -s emulator-5554 animations 0
-stateset: error: VALUE needs on, off or three plain decimal numbers from 0 to 10 with commas between them, such as 1.0,0.5,1.0, not '0'
+stateset: error: VALUE needs on, off or three plain decimal numbers from 0 to 10 (each at most 32 characters) with commas between them, such as 1.0,0.5,1.0, not '0'
 ```
 
-The factors stay until somebody changes them. The command that puts them back is built as for [`rotation`](#setting-the-rotation); three factors stand in quotes, because PowerShell would split them at the commas.
+The factors stay until somebody changes them. The command that puts them back is built as for [`rotation`](#setting-the-rotation); three factors stand in quotes, which keep their exact digits in PowerShell too.
 
 With `--json` the result is `{"schema": "uiprobe.action/1", "action": "animations", "before": "on", "after": "off", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are `"on"`, `"off"` or the three factors, such as `"1.0,0.5,1.0"`. `changed` is `false` when the device already had the value asked for.
 
@@ -98,12 +98,12 @@ With `--json` the result is `{"schema": "uiprobe.action/1", "action": "animation
 
    Each must print one plain decimal number from 0 to 10 with at most 32 characters, or `null` (not set, which counts as 1.0), with exit status 0. Anything else stops here, and nothing that changes the device is sent.
 
-2. **Compare.** When the three factors are already the ones asked for, no change is sent. `1`, `1.0` and `1.00` are the same.
+2. **Compare.** When the three factors are already the ones asked for, no change is sent. `1`, `1.0` and `1.00` are the same here.
 3. **Change**, in one request that is sent once and never resent:
 
    `settings put global window_animation_scale WINDOW && settings put global transition_animation_scale TRANSITION && settings put global animator_duration_scale ANIMATOR; echo uiprobe-exit:$?`
 
-4. **Read again** with the request of step 1. All three must be the ones asked for.
+4. **Read again** with the request of step 1. Each must hold the text that was written.
 
 ### Errors of animations
 
@@ -113,7 +113,7 @@ It exits with 18 (`state_failed`, `details.state` `animations`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The settings could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the settings could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the settings read after it are not the ones asked for. Some of them may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed only `uiprobe-exit:0` |
+| `not_changed` | The change was sent, and a setting read after it does not hold the text that was written, also when its number is the same. Some of them may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed only `uiprobe-exit:0` |
 
 `before` and `after` are values as in the JSON result. `before_settings` and `after_settings` hold the three settings by their Android names, each as the text that was read, `null` when not set. `output` is as in [Errors of rotation](#errors-of-rotation).
 
@@ -122,6 +122,7 @@ Connection and device errors keep their own codes. When one came while or after 
 ### Limits of animations
 
 - Exit 0 means that the settings read are the ones asked for, not that nothing moves. What an app moves in its own way, such as a video, a game or a web page, goes on. In battery saver mode Android can turn off the animations of apps whatever the setting says.
+- A setting that holds the text `null` cannot be told from one that is not there.
 - Android stores any text in these settings, also one that is no number (seen on emulators). When another program wrote such a text or a factor above 10, stateset cannot read it (`unreadable_before`) and does not change it; `adb -s SERIAL shell settings put global NAME 1.0` does, for that setting and device and through the same adb server.
 - On a device where a setting was not there, the printed command leaves it at 1.0, which counts the same.
 - When somebody deletes one of the settings, Android goes on with the factor that it had (seen on emulators with Android 7.0 and 16). stateset then reads it as 1.0. `animations off` and then `animations on` makes it so.

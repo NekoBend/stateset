@@ -224,7 +224,7 @@ def test_every_declared_prefix_counts() -> None:
 
     class Third:
         _CHANGING_PREFIXES: ClassVar[tuple[str, ...]] = (
-            "settings put global ",
+            "settings put secure ",
             "settings put a ",
         )
 
@@ -232,11 +232,12 @@ def test_every_declared_prefix_counts() -> None:
     for command in (
         EXTRA + "off",
         "cmd power reboot",
-        "settings put global a 1",
+        "settings put secure a 1",
+        "settings put a 1",
         "cmd x",
     ):
         device._shell_text(command, read_only=True)
-    assert device.calls == [(True, True)] * 3 + [(False, False)]
+    assert device.calls == [(True, True)] * 4 + [(False, False)]
 
 
 def test_a_declaration_changed_between_requests_counts_at_once() -> None:

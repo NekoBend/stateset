@@ -33,8 +33,8 @@ SERIAL = "emulator-5554"
 TRANSPORT = 7
 SCREENS = (Screen("main", "com.example.shop/.Main", (El((0, 0, 100, 100), text="A"),)),)
 
-# The upper limit of a factor, as a whole number.
-TOP = MAX_ANIMATION_SCALE
+# The upper limit of a factor.
+TOP = 10
 
 ON = ("1.0", "1.0", "1.0")
 OFF = ("0.0", "0.0", "0.0")
@@ -53,8 +53,8 @@ NOT_PUT_BACK = (
     f"; the setting of the animations was not put back: at first it was {WAS_ON}"
 )
 FORM = (
-    f"on, off or three plain decimal numbers from 0 to {TOP} with commas between"
-    " them, such as 1.0,0.5,1.0"
+    f"on, off or three plain decimal numbers from 0 to {TOP} (each at most 32"
+    " characters) with commas between them, such as 1.0,0.5,1.0"
 )
 
 
@@ -186,6 +186,24 @@ def test_what_was_before_is_shown_as_a_value(fake_adb, old, shown):
     assert connect(fake_adb).set_animations("3,3,3").before == shown
 
 
+@pytest.mark.parametrize("other", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("text", "value", "word"), [("0.5", "on", "on"), (None, "off", "off")]
+)
+def test_one_setting_that_differs_sends_the_change(fake_adb, other, text, value, word):
+    wanted = ON if value == "on" else OFF
+    old = tuple(text if at == other else one for at, one in enumerate(wanted))
+    android = make(fake_adb, old)
+    change = connect(fake_adb).set_animations(value)
+    assert (change.changed, change.after) == (True, word)
+    assert android.scales == wanted
+    assert sent(fake_adb) == [READ, write(*wanted), READ]
+
+
+def test_the_limit_is_10():
+    assert MAX_ANIMATION_SCALE == 10
+
+
 # --- a bad argument ---
 
 
@@ -211,6 +229,7 @@ BAD = [
     "-1,0,0",
     f"{TOP + 1},0,0",
     f"{TOP}.01,0,0",
+    f"{TOP}.0000000000000001,0,0",
     "1e1,0,0",
     " 1,1,1",
     "1, 1,1",
@@ -279,6 +298,9 @@ UNREADABLE = {
     "text": reply("1.0", "1.0", "fast"),
     "negative": reply("-1.0", "1.0", "1.0"),
     "too-large": reply("1.0", f"{TOP}.5", "1.0"),
+    "just-too-large": reply("1.0", f"{TOP}.0000000000000001", "1.0"),
+    "carriage-return": reply("1.0", "1.0", "1.0\r"),
+    "carriage-returns-of-two": reply("1.0\r", "1.0\r", "1.0"),
     "33-characters": reply("1." + "0" * 31, "1.0", "1.0"),
     "failed": reply("1.0", "1.0") + b"1.0\nuiprobe-exit:1\n",
     "two-lines": reply("1.0\n1.0", "1.0", "1.0"),
@@ -312,7 +334,9 @@ def test_an_unreadable_reply_after_says_what_was_before(fake_adb, name):
         f" after it; at first it was {WAS_ON}"
     )
     details = dict(info.value.details)
-    details.pop("output", None)
+    first_line = UNREADABLE[name].decode().split("\r")[0].split("\n")[0]
+    assert str(details.pop("output", "")).startswith(first_line)
+    assert ("output" in info.value.details) is bool(UNREADABLE[name])
     assert details == {
         "state": "animations",
         "reason": "unreadable_after",
@@ -359,6 +383,31 @@ def test_a_write_that_did_not_take_all_is_not_changed(fake_adb, parts, now, word
         expected["output"] = "uiprobe-exit:1"
     assert info.value.details == expected
     assert sent(fake_adb) == [READ, write(*OFF), READ]
+
+
+@pytest.mark.parametrize("text", ["1.0", "0", None])
+@pytest.mark.parametrize("other", [0, 1, 2])
+def test_one_setting_without_the_written_text_is_not_changed(fake_adb, other, text):
+    android = make(fake_adb)
+    now = tuple(text if at == other else "0.0" for at in range(3))
+
+    def rewrite(kind: str) -> None:
+        if kind == "write":
+            android.window, android.transition, android.animator = now
+
+    android.after_request = rewrite
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_animations("off")
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["after_settings"] == settings(*now)
+
+
+def test_replies_with_crlf_are_read(fake_adb):
+    android = make(fake_adb)
+    for number, scales in ((1, ON), (2, OFF)):
+        android.read_replies[number] = reply(*scales).replace(b"\n", b"\r\n")
+    change = connect(fake_adb).set_animations("off")
+    assert (change.before, change.after) == ("on", "off")
 
 
 def test_the_output_of_a_failed_change_is_in_the_details(fake_adb):
@@ -457,10 +506,14 @@ def test_with_puts_back_when_the_block_raises(fake_adb):
 @pytest.mark.parametrize(
     ("now", "word"),
     [
+        (("2.0", "0.0", "0.0"), "2.0,0.0,0.0"),
         (("0.0", "2.0", "0.0"), "0.0,2.0,0.0"),
+        (("0.0", "0.0", "2.0"), "0.0,0.0,2.0"),
         ((None, "0.0", "0.0"), "1.0,0.0,0.0"),
+        (("0.0", "0.0", None), "0.0,0.0,1.0"),
         # The same factor, written in another way.
         (("0", "0.0", "0.0"), "off"),
+        (("0.0", "0.0", "0.00"), "off"),
     ],
 )
 def test_with_leaves_settings_that_were_changed_meanwhile(fake_adb, now, word):
@@ -488,6 +541,38 @@ def test_with_leaves_settings_that_were_changed_meanwhile(fake_adb, now, word):
     }
     assert android.scales == now
     assert sent(fake_adb) == [READ, write(*OFF), READ, READ]
+
+
+def test_with_leaves_a_setting_with_a_carriage_return(fake_adb):
+    android = make(fake_adb)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_animations("off"),
+    ):
+        android.animator = "0.0\r"
+    assert info.value.details["reason"] == "unreadable_before"
+    assert info.value.message.endswith(NOT_PUT_BACK)
+    assert android.scales == ("0.0", "0.0", "0.0\r")
+    assert sent(fake_adb) == [READ, write(*OFF), READ, READ]
+
+
+def test_a_putting_back_that_wrote_only_one(fake_adb):
+    old = ("0.50", None, "2")
+    android = make(fake_adb, old)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_animations("off"),
+    ):
+        android.written_parts = 1
+    assert info.value.details == {
+        "state": "animations",
+        "reason": "not_changed",
+        "before": "0.5,1.0,2.0",
+        "before_settings": settings(*old),
+        "after": "0.5,0.0,0.0",
+        "after_settings": settings("0.50", "0.0", "0.0"),
+        "output": "uiprobe-exit:1",
+    }
 
 
 PUTTING_BACK = {
@@ -544,14 +629,22 @@ def test_a_second_with_does_nothing(fake_adb):
 # --- a pinned device ---
 
 
+UNCLEAR = {
+    "failed": b"uiprobe-exit:1\n",
+    "empty": b"",
+    "no-last-line-feed": b"uiprobe-exit:0",
+}
+
+
 @pytest.mark.parametrize("other_device", [False, True], ids=["same", "other"])
+@pytest.mark.parametrize("answer", UNCLEAR)
 def test_a_pinned_device_is_proven_again_after_an_unclear_change(
-    fake_adb, other_device
+    fake_adb, answer, other_device
 ):
     android = make(fake_adb)
     device = connect(fake_adb)
     device.pin_transport()
-    android.write_reply = b"uiprobe-exit:1\n"
+    android.write_reply = UNCLEAR[answer]
 
     def swap(kind: str) -> None:
         if kind == "write" and other_device:
@@ -565,6 +658,36 @@ def test_a_pinned_device_is_proven_again_after_an_unclear_change(
         assert info.value.message.endswith(MAY_HAVE)
     else:
         assert device.set_animations("off").changed
+        expected.append(READ)
+    assert sent(fake_adb) == expected
+    assert violations(fake_adb.requests, TRANSPORT) == []
+
+
+@pytest.mark.parametrize("other_device", [False, True], ids=["same", "other"])
+@pytest.mark.parametrize("answer", UNCLEAR)
+def test_a_pinned_device_is_proven_again_after_an_unclear_putting_back(
+    fake_adb, answer, other_device
+):
+    android = make(fake_adb)
+    device = connect(fake_adb)
+    device.pin_transport()
+    change = device.set_animations("off")
+    android.write_reply = UNCLEAR[answer]
+
+    def swap(kind: str) -> None:
+        if kind == "write" and other_device:
+            android.boot_id = "00000000-0000-0000-0000-000000000000"
+
+    android.after_request = swap
+    expected = [IDENTITY_COMMAND, READ, write(*OFF), READ]
+    expected += [READ, write(*ON), IDENTITY_COMMAND]
+    if other_device:
+        with pytest.raises(DeviceNotFoundError) as info, change:
+            pass
+        assert info.value.message.endswith(MAY_BE_BACK)
+    else:
+        with change:
+            pass
         expected.append(READ)
     assert sent(fake_adb) == expected
     assert violations(fake_adb.requests, TRANSPORT) == []
@@ -587,7 +710,7 @@ def invoke(capsys, fake_adb: FakeAdbServer, *argv: str) -> tuple[int, str, str]:
             ("1.0", "0.50", None),
             "off",
             "1.0,0.5,1.0",
-            # In quotes: a shell such as PowerShell would split it at the commas.
+            # In quotes: PowerShell can write the numbers anew without them.
             '"1.0,0.5,1.0"',
             "off",
             ("1.0", "0.5", "1.0"),
@@ -674,6 +797,8 @@ def test_cli_the_help_names_the_values(capsys, monkeypatch):
     assert out.startswith("usage: stateset animations ")
     text = " ".join(out.split())
     assert "off, on (the normal length, 1.0) or three factors with commas" in text
-    assert f"for example 1.0,0.5,1.0; each from 0 to {TOP}" in text
+    assert (
+        f"for example 1.0,0.5,1.0; each a plain decimal number from 0 to {TOP}," in text
+    )
     for key in KEYS:
         assert key in text

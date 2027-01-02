@@ -208,7 +208,7 @@ The requests are listed in [What animations reads and sends](commands.md#what-an
 
 - The three settings are read, written back with the texts that they had, once, in one request, and read again, also when the block raised. One that was not there becomes 1.0: when a setting is deleted, Android goes on with the factor that it had.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- When one of the settings is no longer what `set_animations()` left, all three are left as they are, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When one of the settings no longer holds the text that `set_animations()` wrote (`0.0` for `off`, `1.0` for `on`), also when somebody wrote the same number in another way, all three are left as they are, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - When `set_animations()` itself raised, the block is not entered and nothing is put back.
 
