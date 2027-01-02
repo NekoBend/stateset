@@ -52,11 +52,13 @@ change the API.
   for example after the computer was suspended. Its word that the clipboard is cleared
   still counts then.
 - adbwire is required at the tag of a version ([#6]), now `v0.1.0a3`. With it:
-  - A refusal of the adb server counts as a missing, offline or unauthorized device only
-    when its text begins like one. Another refusal that holds such a word somewhere is
-    `adb_error` (exit 10).
-  - A line of the device list that adb is not known to print, for example one that begins
-    with a space, is skipped.
+  - When the adb server refuses to select the device, this counts as a missing, offline
+    or unauthorized device only when the text of the refusal begins like one. Another
+    refusal that holds such a word somewhere is `adb_error` (exit 10).
+  - A line of the device list that begins with a space, or with `(no serial number)` and
+    no space behind it, is skipped. Only plain spaces separate the state and the values,
+    so a device whose state holds other white space does not count as ready. No adb is
+    known to print such lines.
   - The error of a request that is too long names its length and the limit.
 - With the newer uiprobe, each dump of the screen has a folder of its own on the
   device that only the shell user can enter ([#6]).
