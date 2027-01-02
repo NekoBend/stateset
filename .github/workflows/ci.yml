@@ -76,7 +76,9 @@ jobs:
           [ -d "$bin" ] || bin=smoke/Scripts
           "$bin"/python -I -c "import stateset; assert 'site-packages' in stateset.__file__"
           "$bin"/stateset --help
+          "$bin"/stateset dark-mode --help
           "$bin"/stateset launch --help
+          "$bin"/stateset rotation --help
           "$bin"/stateset vibrate --help
           cat > "$RUNNER_TEMP/check_installed.py" <<'PY'
           import importlib
@@ -89,12 +91,16 @@ jobs:
           modules = (
               "stateset",
               "stateset.apps",
+              "stateset.change",
               "stateset.cli",
               "stateset.cli.commands",
               "stateset.cli.parser",
               "stateset.clipboard",
+              "stateset.darkmode",
               "stateset.device",
+              "stateset.errors",
               "stateset.launch",
+              "stateset.rotation",
               "stateset.state",
               "stateset.vibrate",
           )
