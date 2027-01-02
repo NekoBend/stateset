@@ -1046,6 +1046,70 @@ def test_a_silent_helper_is_not_waited_for_past_the_routes_end(fake_adb, monkeyp
     assert caught.value.details == failure("set_clip", "helper_timeout")
 
 
+def paused_reads(monkeypatch: pytest.MonkeyPatch, clock: Clock, pause: float) -> None:
+    """Let `pause` seconds pass between each read of a line and its use."""
+    real = ExecStream.read_line
+
+    def read_line(self: ExecStream, timeout: float | None = None) -> bytes | None:
+        line = real(self, timeout)
+        clock.now += pause
+        return line
+
+    monkeypatch.setattr(ExecStream, "read_line", read_line)
+
+
+@pytest.mark.parametrize("pause", [10.0, 11.0], ids=["at the end", "after it"])
+def test_a_placed_line_read_too_late_is_a_timeout(device, android, monkeypatch, pause):
+    clock = fake_clock(device, monkeypatch)
+    sent = recorded_sends(monkeypatch)
+    paused_reads(monkeypatch, clock, pause)
+    state = new_state(device)
+    before = device.pin_epoch
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "helper_timeout")
+    assert caught.value.message == "the clipboard helper did not answer in time"
+    assert device.pin_epoch > before
+    assert_no_text_went_out(device, android, state, sent)
+
+
+@pytest.mark.parametrize("pause", [20.0, 21.0], ids=["at the end", "after it"])
+def test_an_ok_read_too_late_is_a_timeout_and_the_text_is_cleared(
+    device, android, monkeypatch, pause
+):
+    clock = fake_clock(device, monkeypatch)
+    stream, state = started(device)
+    paused_reads(monkeypatch, clock, pause)
+    before = device.pin_epoch
+    with pytest.raises(InputFailedError) as caught:
+        device._set_clip(stream, TEXT, state)
+    assert caught.value.details == failure("set_clip", "helper_timeout")
+    assert device.pin_epoch > before
+    device._release(state)
+    assert state.cleared is True
+    assert android.clipboard == ""
+
+
+def test_an_answer_read_just_in_time_is_taken(device, monkeypatch):
+    clock = fake_clock(device, monkeypatch)
+    paused_reads(monkeypatch, clock, 9.9)
+    stream, state = started(device)
+    device._set_clip(stream, TEXT, state)
+    assert flags(state) == ("set_clip", True, True, False)
+
+
+def test_a_cleared_that_is_read_late_still_says_that_the_text_is_gone(
+    device, android, monkeypatch
+):
+    clock = fake_clock(device, monkeypatch)
+    stream, state = started(device)
+    device._set_clip(stream, TEXT, state)
+    paused_reads(monkeypatch, clock, 2 * ROUTE)
+    device._clear_clip(stream, state)
+    assert state.cleared is True
+    assert android.clipboard == ""
+
+
 def recorded_waits(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
     """The time each read of the helper's output may take, as it is asked for."""
     waits: list[float | None] = []
@@ -1104,17 +1168,51 @@ def test_a_slow_proof_does_not_carry_the_command_past_the_deadline(
     assert f"exec:{COMMAND}" not in fake_adb.requests
 
 
-def test_a_slow_write_does_not_carry_the_text_past_the_deadline(
-    device, android, fake_adb, monkeypatch
+def test_an_answer_just_in_time_does_not_carry_the_text_past_the_deadline(
+    device, fake_adb, monkeypatch
 ):
     clock = fake_clock(device, monkeypatch)
-    android.placed_hook = lambda: setattr(clock, "now", clock.now + ROUTE)
+    real = device._helper_said
+
+    def helper_said(*args, **kwargs) -> None:
+        real(*args, **kwargs)
+        clock.now += ROUTE  # the line was taken in time, then the time ran out
+
+    monkeypatch.setattr(device, "_helper_said", helper_said)
     state = new_state(device)
     with pytest.raises(InputFailedError) as caught:
         device._start_helper(device._helper_jar(), state)
     assert caught.value.details == failure("set_clip", "deadline")
     assert fake_adb.requests[-1] == f"exec:{COMMAND}"  # no second proof either
     assert state.sent is False
+
+
+def test_a_slow_answer_to_the_command_does_not_carry_the_jar_past_the_deadline(
+    device, android, fake_adb, monkeypatch
+):
+    clock = fake_clock(device, monkeypatch)
+    real = device._client.open_exec
+
+    def open_exec(*args, **kwargs) -> ExecStream:
+        stream = real(*args, **kwargs)
+        clock.now += ROUTE  # the command is accepted, its answer was slow
+        return stream
+
+    monkeypatch.setattr(device._client, "open_exec", open_exec)
+    sent = recorded_sends(monkeypatch)
+    state = new_state(device)
+    with pytest.raises(InputFailedError) as caught:
+        device._start_helper(device._helper_jar(), state)
+    assert caught.value.details == failure("push", "deadline")
+    assert f"exec:{COMMAND}" in fake_adb.requests
+    assert sent == []
+    assert flags(state) == ("push", True, False, False)
+    stream = state.stream
+    assert stream is not None
+    device._release(state)
+    assert closed(stream)
+    assert sent == []
+    assert android.placed == []
 
 
 def test_a_slow_connection_does_not_carry_the_command_past_the_deadline(
