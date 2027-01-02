@@ -690,4 +690,5 @@ def test_cli_the_help_names_the_range(capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "200")
     assert cli.run(["font-size", "--help"]) == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert "a plain decimal number from 0.25 to 5.0, at most 32 characters" in out
+    assert "a plain decimal number from 0.25 to 5.0, at most 32 characters, for" in out
+    assert "for example 2 or 1.15; 1.0 is the normal size" in out

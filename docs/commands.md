@@ -196,7 +196,7 @@ Connection and device errors keep their own codes. When one came while or after 
 - An app that is open can build its screen anew when the font size changes.
 - Android also saves the present list of languages in the setting `system_locales`. The language stays; only a list that somebody had written there for the next restart is lost.
 - On a device where the font size was never set, the printed command leaves the setting at 1.0, which looks the same.
-- Android 7.0 also takes a size outside 0.25 to 5.0 (16 and 17 refuse it). When another program wrote such a size, stateset cannot read it (`unreadable_before`) and does not change it; `adb shell settings put system font_scale 1.0` does.
+- Android 7.0 also takes a size outside 0.25 to 5.0 (seen with 9 on an emulator; 16 and 17 refuse it). When another program wrote such a size, stateset cannot read it (`unreadable_before`) and does not change it; `adb -s SERIAL shell settings put system font_scale 1.0` does, with the serial of that device and through the same adb server.
 - It was tried on emulators (Android 7.0, 16 and 17), not on a phone.
 - When you stopped a change with an interrupt, or its reply was lost, Android may still write the setting once more. Leave a second before you set the font size again.
 - When another device takes over the serial while the command runs, for example another emulator on the same port, stateset does not notice it.

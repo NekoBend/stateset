@@ -80,8 +80,7 @@ def _add_font_size_parser(add_parser: Callable[..., _Parser]) -> None:
         type=_font_size,
         help=(
             f"a plain decimal number from {MIN_FONT_SIZE} to {MAX_FONT_SIZE}, at"
-            " most 32 characters, with a digit on each side of a point; 1.0 is the"
-            " normal size"
+            " most 32 characters, for example 2 or 1.15; 1.0 is the normal size"
         ),
     )
 
