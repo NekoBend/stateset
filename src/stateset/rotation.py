@@ -206,14 +206,19 @@ def _succeeded(answer: str) -> bool:
 def _is_back(now: _Settings, old: _Settings, answer: str) -> bool:
     """Whether `now` is `old` after both were written back with this `answer`.
 
-    A deleted setting can read 0 (API 36). That counts only when the device
-    says that it deleted each one that was not set: otherwise the 0 can be one
-    that was written.
+    A deleted setting can read 0 (API 36). That counts only when the device says
+    that it deleted this one: otherwise the 0 can be one that was written.
     """
-    deleted = _succeeded(answer) and _lines(answer).count(_DELETED) == old.count(None)
+    # `_restore_command` deletes the number first when it deletes both.
+    deleted = [at for at in (1, 0) if old[at] is None]
+    lines = [line for line in _lines(answer) if line.startswith("Deleted ")]
+    confirmed = (
+        {at for at, line in zip(deleted, lines, strict=True) if line == _DELETED}
+        if _succeeded(answer) and len(lines) == len(deleted)
+        else set()
+    )
     return all(
-        value == wanted or (wanted is None and value == 0 and deleted)
-        for value, wanted in zip(now, old, strict=True)
+        now[at] == old[at] or (now[at] == 0 and at in confirmed) for at in (0, 1)
     )
 
 
@@ -345,7 +350,7 @@ class _RotationMixin(_StateSetState):
             TypeError: `rotation` is not a str.
             ValueError: `rotation` is not one of `ROTATIONS`.
             StateFailedError: The rotation could not be read before
-                (``unreadable_before``, nothing sent) or after the change
+                (``unreadable_before``, no change sent) or after the change
                 (``unreadable_after``), or it or its settings are not the
                 ones asked for after it (``not_changed``).
             AdbError: The adb protocol or a command failed. When it came

@@ -132,9 +132,11 @@ class RotationAndroid(FakeAndroid):
                     setattr(self, name, int(value[0]))
                     self.deleted.discard(key)
                 else:
+                    there = getattr(self, name) is not None
                     setattr(self, name, None)
-                    self.deleted.add(key)
-                    out += "Deleted 1 rows\n"
+                    if there:
+                        self.deleted.add(key)
+                    out += f"Deleted {int(there)} rows\n"
             reply = self._lines_of(f"{out}uiprobe-exit:{status}\n")
             if self.write_reply is not None:
                 reply = self.write_reply

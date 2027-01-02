@@ -868,6 +868,36 @@ def test_a_display_that_became_wide_is_not_what_was_asked_for(fake_adb):
     assert info.value.details["after"] == "reverse-portrait"
 
 
+@pytest.mark.parametrize("zero", [False, True], ids=["reads-null", "reads-0"])
+def test_a_setting_that_was_never_there_needs_no_deletion(fake_adb, zero):
+    # auto writes only accelerometer_rotation; the other is deleted in vain.
+    android = make(fake_adb, auto=None, fixed=None)
+    android.deleted_reads_zero = zero
+    with connect(fake_adb).set_rotation("auto"):
+        pass
+    assert (android.auto, android.fixed) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("rows", "back"), [((0, 1), True), ((1, 0), False), ((0, 0), False)]
+)
+def test_the_deletion_of_the_very_setting_that_reads_0_counts(fake_adb, rows, back):
+    # The number is deleted first. Only accelerometer_rotation reads 0 at the end.
+    android = make(fake_adb, auto=None, fixed=None)
+    change = connect(fake_adb).set_rotation("auto")
+    android.deleted_reads_zero = True
+    lines = [f"Deleted {count} rows\n" for count in rows]
+    android.write_reply = ("".join(lines) + "uiprobe-exit:0\n").encode()
+    if back:
+        with change:
+            pass
+        return
+    with pytest.raises(StateFailedError) as info, change:
+        pass
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["after_settings"] == settings(0, None)
+
+
 def test_a_block_in_a_block_that_deletes_is_not_put_back_twice(fake_adb):
     # The inner block deletes the number, which then reads 0 and not null.
     android = make(fake_adb, auto=0, fixed=None)

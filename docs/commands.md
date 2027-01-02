@@ -89,7 +89,7 @@ $ stateset -s emulator-5554 rotation auto
 rotation: auto (no change)
 ```
 
-The rotation stays until somebody changes it. After a change, the text output names the command that puts it back, with the serial of the device, the address of the adb server that was used, and `--no-start-server` when you gave it. `--adb` is not repeated.
+The rotation stays until somebody changes it. After a change, the text output names the command that puts it back, with the serial of the device, the address of the adb server that was used, and `--no-start-server` when you gave it. `--adb` is not repeated, and a command that names the address does not start a server, so one has to be running.
 
 With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation", "before": "auto", "after": "landscape", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are values of the table above. `changed` is `false` when the device already had the rotation asked for.
 
