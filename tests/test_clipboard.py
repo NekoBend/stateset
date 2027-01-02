@@ -1168,15 +1168,21 @@ def test_a_slow_proof_does_not_carry_the_command_past_the_deadline(
     assert f"exec:{COMMAND}" not in fake_adb.requests
 
 
-def test_a_slow_write_does_not_carry_the_text_past_the_deadline(
-    device, android, fake_adb, monkeypatch
+def test_an_answer_just_in_time_does_not_carry_the_text_past_the_deadline(
+    device, fake_adb, monkeypatch
 ):
     clock = fake_clock(device, monkeypatch)
-    android.placed_hook = lambda: setattr(clock, "now", clock.now + ROUTE)
+    real = device._helper_said
+
+    def helper_said(*args, **kwargs) -> None:
+        real(*args, **kwargs)
+        clock.now += ROUTE  # the line was taken in time, then the time ran out
+
+    monkeypatch.setattr(device, "_helper_said", helper_said)
     state = new_state(device)
     with pytest.raises(InputFailedError) as caught:
         device._start_helper(device._helper_jar(), state)
-    assert caught.value.details == failure("push", "helper_timeout")
+    assert caught.value.details == failure("set_clip", "deadline")
     assert fake_adb.requests[-1] == f"exec:{COMMAND}"  # no second proof either
     assert state.sent is False
 
