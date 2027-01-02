@@ -1,5 +1,5 @@
-"""The commands of ``stateset``: dark-mode, launch, rotation and
-vibrate."""
+"""The commands of ``stateset``: dark-mode, font-size, launch,
+rotation and vibrate."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from adbwire.packagename import check_package
 from stateset.apps import DEFAULT_LAUNCH_TIMEOUT
 from stateset.darkmode import DarkModeChange  # noqa: TC001 (an annotation)
 from stateset.device import Device
+from stateset.fontsize import FontSizeChange  # noqa: TC001 (an annotation)
 from stateset.launch import MAX_LAUNCH_TIMEOUT
 from stateset.rotation import RotationChange  # noqa: TC001 (an annotation)
 from stateset.vibrate import DEFAULT_VIBRATE_MS
@@ -118,7 +119,7 @@ def _print_change(
     args: argparse.Namespace,
     device: Device,
     command: str,
-    change: RotationChange | DarkModeChange,
+    change: RotationChange | DarkModeChange | FontSizeChange,
 ) -> None:
     """Print what `command` did."""
     if args.json:
@@ -133,7 +134,7 @@ def _print_change(
         _emit(dumps(payload))
     elif change.changed:
         _emit(f"{command}: {change.before} -> {change.after}")
-        way_back = _command_for(args, device, command, change.before)
+        way_back = _command_for(args, device, command, str(change.before))
         _emit(f"to put it back: {way_back}")
     else:
         _emit(f"{command}: {change.after} (no change)")
@@ -158,6 +159,17 @@ def _cmd_dark_mode(args: argparse.Namespace) -> int:
         start_server=args.start_server,
     )
     _print_change(args, device, "dark-mode", device.set_dark_mode(args.mode))
+    return 0
+
+
+def _cmd_font_size(args: argparse.Namespace) -> int:
+    device = Device(
+        _single_serial(args),
+        adb_server=args.adb_server,
+        adb=args.adb,
+        start_server=args.start_server,
+    )
+    _print_change(args, device, "font-size", device.set_font_size(args.size))
     return 0
 
 

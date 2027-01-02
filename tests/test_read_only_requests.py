@@ -2,11 +2,11 @@
 
 Every request through the pin counts as one that changes the device unless the
 caller marks it read-only (`_shell` and `_shell_text` with ``read_only=True``,
-`_call` with ``changing=False``). `READ_ONLY` lists every place in
-src/stateset that marks a request read-only (the reads of the dark mode and of
-the rotation), so a new one has to be added here on purpose. A mark that is not
-written as True or False, any ``**`` in a request, and a request method that is
-taken without being called could hide one, so none of these may stand in the source.
+`_call` with ``changing=False``). `READ_ONLY` lists every place in src/stateset that
+marks a request read-only (the reads of the dark mode, the font size and the
+rotation), so a new one has to be added here on purpose. A mark that is not written
+as True or False, any ``**`` in a request, and a request method that is taken
+without being called could hide one, so none of these may stand in the source.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ STATESET_DIR = Path(stateset.__file__).parent
 # request stateset sends counts as one that changes the device.
 READ_ONLY: dict[tuple[str, str], int] = {
     ("darkmode.py", "_DarkModeMixin._dark_mode_reply"): 1,
+    ("fontsize.py", "_FontSizeMixin._font_size_reply"): 1,
     ("rotation.py", "_RotationMixin._rotation_reply"): 1,
 }
 
@@ -58,7 +59,7 @@ def taken(source: str) -> list[int]:
 
 def test_the_requests_of_the_package_are_seen() -> None:
     # Show that there are requests to look at. Through `_shell_text`: the stop,
-    # the start, the vibrate script and the reads of the dark mode and the rotation.
+    # the start, the vibrate script and the reads of the three states.
     # Through `_call`: the one change of a state and the helper's start and clean-up.
     calls = [
         node.func.attr
@@ -68,7 +69,7 @@ def test_the_requests_of_the_package_are_seen() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in REQUESTS
     ]
-    assert sorted(calls) == ["_call"] * 3 + ["_shell_text"] * 5
+    assert sorted(calls) == ["_call"] * 3 + ["_shell_text"] * 6
 
 
 def test_every_read_only_request_is_listed() -> None:

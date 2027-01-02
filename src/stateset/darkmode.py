@@ -165,7 +165,7 @@ def _other_device(
     return StateFailedError(error.message, details={**error.details, **levels})
 
 
-class DarkModeChange(_StateChange):
+class DarkModeChange(_StateChange[str]):
     """What `Device.set_dark_mode` did; with ``with`` it puts the old one back.
 
     Attributes:

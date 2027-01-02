@@ -11,8 +11,8 @@ outside `stateset.cli` imports stateset's own.
 Every module can be imported first, in a cold import (every package
 unloaded); the command line loads with the other command lines blocked, and the
 modules outside `stateset.cli` load with every command line blocked.
-`stateset.Device` is `uiprobe.Device` plus the app, dark mode, rotation and
-vibration mixins. The
+`stateset.Device` is `uiprobe.Device` plus the app, dark mode, font size,
+rotation and vibration mixins. The
 clipboard mixin holds stateset's side of the paste route (the helper and the
 clipboard) and is not part of that class. `apps.py` and `launch.py` re-export
 the names they promise from `uiprobe.device.screen` as the same objects.
@@ -39,6 +39,7 @@ from stateset.apps import _AppsMixin
 from stateset.change import _ChangeMixin
 from stateset.clipboard import _ClipboardSetMixin
 from stateset.darkmode import _DarkModeMixin
+from stateset.fontsize import _FontSizeMixin
 from stateset.rotation import _RotationMixin
 from stateset.vibrate import _VibrateMixin
 from uiprobe.device import Device as _ReadDevice
@@ -82,6 +83,7 @@ LIBRARY = frozenset(
         "stateset.darkmode",
         "stateset.device",
         "stateset.errors",
+        "stateset.fontsize",
         "stateset.launch",
         "stateset.rotation",
         "stateset.state",
@@ -315,7 +317,14 @@ def test_the_modules_below_the_command_line_load_without_any() -> None:
 
 
 STATE_METHODS = frozenset(
-    {"launch", "set_dark_mode", "set_rotation", "stop_app", "vibrate"}
+    {
+        "launch",
+        "set_dark_mode",
+        "set_font_size",
+        "set_rotation",
+        "stop_app",
+        "vibrate",
+    }
 )
 
 
@@ -368,6 +377,7 @@ def test_the_device_is_the_read_device_plus_the_state_mixins() -> None:
         _ReadDevice,
         _AppsMixin,
         _DarkModeMixin,
+        _FontSizeMixin,
         _RotationMixin,
         _VibrateMixin,
     )
@@ -528,6 +538,7 @@ def test_the_mixins_replace_nothing_of_the_read_device() -> None:
         _AppsMixin,
         _ChangeMixin,
         _DarkModeMixin,
+        _FontSizeMixin,
         _RotationMixin,
         _VibrateMixin,
         _ClipboardSetMixin,
