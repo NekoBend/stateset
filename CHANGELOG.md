@@ -57,6 +57,7 @@ change the API.
 - The README is shorter; its details are on the pages under [docs](docs) ([#5]).
 - The help of `stateset launch` no longer says that `--restart` starts a fresh task:
   Android can bring back a screen that was open before.
+- The tests also run on Python 3.15.
 
 [Unreleased]: https://github.com/NekoBend/stateset/commits/main
 [`369c753`]: https://github.com/NekoBend/stateset/commit/369c753e392eee29c09f77d1088983c8c5b97b0b
