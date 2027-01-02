@@ -215,6 +215,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 - The settings are left as they are when either of them is no longer what `set_rotation()` left. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
 - The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- With one block inside another, the outer one can find a setting that was not set at first and now reads 0, because the inner one deleted it (seen with API 36). That counts as changed, so the outer block leaves the settings as they are and raises.
 - When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
 - When `set_rotation()` itself raised, the block is not entered and nothing is put back.
 

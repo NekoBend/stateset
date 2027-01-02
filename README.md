@@ -12,7 +12,7 @@ $ stateset -s emulator-5554 launch com.example.shop
 launched com.example.shop
 $ stateset -s emulator-5554 rotation landscape
 rotation: auto -> landscape
-to put it back: stateset -s emulator-5554 rotation auto
+to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 rotation auto
 $ stateset -s emulator-5554 vibrate --ms 200
 sent a 200 ms vibration (API 36): cmd vibrator_manager synced -B -d uiprobe oneshot 200
 ```

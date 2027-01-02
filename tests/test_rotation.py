@@ -868,6 +868,20 @@ def test_a_display_that_became_wide_is_not_what_was_asked_for(fake_adb):
     assert info.value.details["after"] == "reverse-portrait"
 
 
+def test_a_block_in_a_block_that_deletes_is_not_put_back_twice(fake_adb):
+    # The inner block deletes the number, which then reads 0 and not null.
+    android = make(fake_adb, auto=0, fixed=None)
+    android.deleted_reads_zero = True
+    outer = connect(fake_adb).set_rotation("auto")
+    with connect(fake_adb).set_rotation("landscape"):
+        pass
+    assert (android.auto, android.fixed) == (1, None)
+    with pytest.raises(StateFailedError) as info, outer:
+        pass
+    assert info.value.details["reason"] == "changed_meanwhile"
+    assert (android.auto, android.fixed) == (1, None)
+
+
 def test_each_deletion_has_to_be_confirmed(fake_adb):
     android = make(fake_adb, auto=None, fixed=None)
     change = connect(fake_adb).set_rotation("landscape")
@@ -1232,17 +1246,21 @@ def test_cli_the_way_back_names_a_server_from_the_environment(
     assert android.auto == 1
 
 
-def test_cli_the_way_back_without_options_names_the_device(
-    capsys, fake_adb, monkeypatch
-):
-    make(fake_adb)
+def test_cli_the_way_back_names_the_default_server_too(capsys, fake_adb, monkeypatch):
+    android = make(fake_adb)
     server = adb.ServerAddress("127.0.0.1", fake_adb.port, is_default=True)
     monkeypatch.setattr(adb, "DEFAULT_SERVER", server)
     assert cli.run(["rotation", "landscape"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
-    assert captured.out == "rotation: auto -> landscape\n" + way_back()
-    assert sent(fake_adb) == [READ, fixed_command(1), READ]
+    back = way_back("--adb-server", str(server))
+    assert captured.out == "rotation: auto -> landscape\n" + back
+    # A variable that is set later does not lead the command to another server.
+    monkeypatch.setenv("ANDROID_ADB_SERVER_PORT", "1")
+    words = shlex.split(back.removeprefix("to put it back: "))
+    assert cli.run(words[1:]) == 0
+    assert android.auto == 1
+    assert sent(fake_adb)[:3] == [READ, fixed_command(1), READ]
 
 
 def test_cli_json(capsys, fake_adb):

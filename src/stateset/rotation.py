@@ -253,7 +253,7 @@ class RotationChange:
     Attributes:
         before: The rotation before, one of `ROTATIONS`.
         after: The rotation now: the one asked for.
-        changed: Whether anything was sent; False when `before` was already the
+        changed: Whether a change was sent; False when `before` was already the
             rotation asked for.
 
     At the end of a ``with`` block both settings are written back as they were,
@@ -333,7 +333,8 @@ class _RotationMixin(_StateSetState):
         3. The change is sent in one request, once, and never resent: the number
            in ``user_rotation``, then 0 in ``accelerometer_rotation``; for
            ``auto`` only 1 in ``accelerometer_rotation``.
-        4. The settings are read again and have to be the ones asked for.
+        4. They are read again. The rotation has to be the one asked for and, for a
+           fixed one, both settings the ones written.
 
         This checks the settings, not the screen: an app that fixes its own
         rotation does not turn, and cars and TVs may ignore the settings. Only

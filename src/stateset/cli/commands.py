@@ -100,11 +100,10 @@ def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -
     serial = device.serial
     # A serial that starts with a hyphen has to stand in one word with the option.
     chosen = [f"--serial={serial}"] if serial.startswith("-") else ["-s", serial]
-    words = ["stateset", *chosen]
-    # Where the option or a variable led; `Device` has no public name for it.
+    # The server too, the default one as well: a variable set later could name
+    # another. `Device` has no public name for its address.
     address = device._client.address  # noqa: SLF001
-    if not address.is_default:
-        words += ["--adb-server", str(address)]
+    words = ["stateset", *chosen, "--adb-server", str(address)]
     if not args.start_server:
         words.append("--no-start-server")
     return " ".join(_quoted(word) for word in [*words, "rotation", rotation])
