@@ -54,10 +54,13 @@ _PUT: Final = "settings put system "
 _DELETE: Final = "settings delete system "
 
 
-# The one read: both settings and the display's size, each with its exit status.
+# The one read: the display's size and both settings, each with its exit status.
+# The size comes first. When a foldable is folded during the read, the size is then
+# that of the old posture, and the next read shows another one; read last, it could
+# make the settings of the old posture look like those of the new one.
 _READ_COMMAND: Final = (
-    f"{_GET}{_AUTO_KEY}{_EXIT_SUFFIX}; {_GET}{_FIXED_KEY}{_EXIT_SUFFIX};"
-    f" wm size{_EXIT_SUFFIX}"
+    f"wm size{_EXIT_SUFFIX};"
+    f" {_GET}{_AUTO_KEY}{_EXIT_SUFFIX}; {_GET}{_FIXED_KEY}{_EXIT_SUFFIX}"
 )
 
 
@@ -105,7 +108,8 @@ class _Read(NamedTuple):
         return AUTO if self.settings.auto else self.words[self.settings.fixed or 0]
 
     def same_display(self, other: _Read) -> bool:
-        """Whether `other` was read from a display of the same form and size."""
+        """Whether `other` was read from a display of the same physical size that
+        is upright or wide like this one."""
         return (self.words, self.physical) == (other.words, other.physical)
 
 
@@ -174,8 +178,8 @@ def _parse(text: str) -> _Read | None:
     sections = _sections(text)
     if sections is None or len(sections) != 3:
         return None
-    auto, fixed = _setting(sections[0], 1), _setting(sections[1], 3)
-    display = _display(sections[2])
+    display = _display(sections[0])
+    auto, fixed = _setting(sections[1], 1), _setting(sections[2], 3)
     if auto is None or fixed is None or display is None:
         return None
     return _Read(_Settings(auto[0], fixed[0]), *display)
@@ -280,11 +284,13 @@ class RotationChange:
 
     At the end of a ``with`` block both settings are written back as they were,
     once, also when the block raised. They are left alone when nothing had been
-    changed, and when one of them is no longer what `Device.set_rotation` left or
-    the size of the display is another one, as after folding a device: then
+    changed, when one of them is no longer what `Device.set_rotation` left, and
+    when the display is another one, as after folding a device: its physical size
+    differs, or it is wide and was upright, or the other way round. Then
     `StateFailedError` (``changed_meanwhile``) says what they are now. The
     settings are read right before they are written; a change by somebody else
-    between the two is overwritten, as Android has no request that does both.
+    between the two is overwritten, and folding the device just then is not
+    noticed, as Android has no request that does both.
 
     When the block raised, its own error goes on, and an error of the putting
     back is added to it as a note, when its class takes one. Only a
@@ -349,7 +355,7 @@ class _RotationMixin(_StateSetState):
             with device.set_rotation("landscape"):
                 ...
 
-        1. ``accelerometer_rotation``, ``user_rotation`` and ``wm size`` are
+        1. ``wm size``, ``accelerometer_rotation`` and ``user_rotation`` are
            read in one request. When one of them cannot be read, nothing is
            sent that changes the device.
         2. When the rotation is already the one asked for, nothing more is sent.

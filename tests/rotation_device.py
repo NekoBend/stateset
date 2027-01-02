@@ -20,9 +20,9 @@ if TYPE_CHECKING:
 AUTO_KEY = "accelerometer_rotation"
 FIXED_KEY = "user_rotation"
 READ = (
-    "settings get system accelerometer_rotation; echo uiprobe-exit:$?;"
-    " settings get system user_rotation; echo uiprobe-exit:$?;"
-    " wm size; echo uiprobe-exit:$?"
+    "wm size; echo uiprobe-exit:$?;"
+    " settings get system accelerometer_rotation; echo uiprobe-exit:$?;"
+    " settings get system user_rotation; echo uiprobe-exit:$?"
 )
 _ONE = (
     r"(?:settings put system accelerometer_rotation [01]"
@@ -107,9 +107,9 @@ class RotationAndroid(FakeAndroid):
             text = "".join(
                 f"{part}uiprobe-exit:0\n"
                 for part in (
+                    size,
                     f"{self._value(AUTO_KEY, self.auto)}\n",
                     f"{self._value(FIXED_KEY, self.fixed)}\n",
-                    size,
                 )
             )
             reply = self.read_replies.get(self.reads, self._lines_of(text))

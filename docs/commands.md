@@ -97,11 +97,11 @@ With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation"
 
 Android keeps the rotation in two system settings. With `accelerometer_rotation` 1 the screen follows the device; with 0 it is fixed at the number in `user_rotation` (0 to 3, quarter turns from the display's natural position).
 
-1. **Read** both settings and the display's size, in one request:
+1. **Read** the display's size and both settings, in one request:
 
-   `settings get system accelerometer_rotation; echo uiprobe-exit:$?; settings get system user_rotation; echo uiprobe-exit:$?; wm size; echo uiprobe-exit:$?`
+   `wm size; echo uiprobe-exit:$?; settings get system accelerometer_rotation; echo uiprobe-exit:$?; settings get system user_rotation; echo uiprobe-exit:$?`
 
-   Every command must end with exit status 0. The first setting must read `0`, `1` or `null`, the second `0` to `3` or `null`. `null` means not set, which Android takes as 0. `wm size` must print a `Physical size:` line, an `Override size:` line or both; the override size counts when there is one. Anything else stops here, and nothing that changes the device is sent.
+   Every command must end with exit status 0. `accelerometer_rotation` must read `0`, `1` or `null`, and `user_rotation` `0` to `3` or `null`. `null` means not set, which Android takes as 0. `wm size` must print a `Physical size:` line, an `Override size:` line or both; the override size counts when there is one. Anything else stops here, and nothing that changes the device is sent.
 
 2. **Compare.** When the rotation is already the one asked for, no change is sent.
 3. **Change**, in one request that is sent once and never resent. For a fixed rotation, with its number `N`:

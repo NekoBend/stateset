@@ -168,9 +168,9 @@ def test_the_requests_word_for_word(fake_adb):
     device.set_rotation("reverse-portrait")
     device.set_rotation("auto")
     assert sent(fake_adb) == [
-        "settings get system accelerometer_rotation; echo uiprobe-exit:$?;"
-        " settings get system user_rotation; echo uiprobe-exit:$?;"
-        " wm size; echo uiprobe-exit:$?",
+        "wm size; echo uiprobe-exit:$?;"
+        " settings get system accelerometer_rotation; echo uiprobe-exit:$?;"
+        " settings get system user_rotation; echo uiprobe-exit:$?",
         "settings put system user_rotation 2 && settings put system"
         " accelerometer_rotation 0; echo uiprobe-exit:$?",
         READ,
@@ -229,7 +229,8 @@ def reply(
     size: str = "Physical size: 320x640",
     status: tuple[int, int, int] = (0, 0, 0),
 ) -> bytes:
-    parts = zip((auto, fixed, size), status, strict=True)
+    of_auto, of_fixed, of_size = status
+    parts = ((size, of_size), (auto, of_auto), (fixed, of_fixed))
     return "".join(
         f"{text}\nuiprobe-exit:{code}\n" if text else f"uiprobe-exit:{code}\n"
         for text, code in parts
@@ -682,6 +683,30 @@ def test_with_leaves_the_rotation_of_another_posture(fake_adb, folded, now):
     assert info.value.details["reason"] == "changed_meanwhile"
     assert info.value.details["before"] == "reverse-landscape"
     assert info.value.details["after"] == now
+    assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
+    assert (android.auto, android.fixed) == (0, 0)
+
+
+def test_with_sees_another_posture_behind_a_size_that_was_set(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3, override_size=(200, 400))
+    with (
+        pytest.raises(StateFailedError, match="the display changed meanwhile"),
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        android.display = (300, 640)
+    assert (android.auto, android.fixed) == (0, 0)
+
+
+def test_with_leaves_a_posture_that_came_during_the_first_read(fake_adb):
+    # Folded between the size and the settings: the size is that of the old
+    # posture, and everything after it belongs to the new one.
+    android = make(fake_adb, display=(300, 640), auto=0, fixed=0)
+    android.read_replies[1] = reply(auto="0", fixed="3")
+    with (
+        pytest.raises(StateFailedError, match="the display changed meanwhile"),
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        pass
     assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
     assert (android.auto, android.fixed) == (0, 0)
 
