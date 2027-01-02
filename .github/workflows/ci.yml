@@ -77,6 +77,7 @@ jobs:
           "$bin"/python -I -c "import stateset; assert 'site-packages' in stateset.__file__"
           "$bin"/stateset --help
           "$bin"/stateset launch --help
+          "$bin"/stateset rotation --help
           "$bin"/stateset vibrate --help
           cat > "$RUNNER_TEMP/check_installed.py" <<'PY'
           import importlib
@@ -94,7 +95,9 @@ jobs:
               "stateset.cli.parser",
               "stateset.clipboard",
               "stateset.device",
+              "stateset.errors",
               "stateset.launch",
+              "stateset.rotation",
               "stateset.state",
               "stateset.vibrate",
           )
