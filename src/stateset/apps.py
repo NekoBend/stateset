@@ -76,8 +76,8 @@ class _AppsMixin(_StateSetState):
         With ``restart=True`` the command ``am force-stop --user current
         PACKAGE; echo uiprobe-exit:$?`` is sent next. It stops the app for the
         current user only (without ``--user``, ``am force-stop`` stops it for
-        every user, work profiles included), so the next launch starts a fresh
-        task; state the app has not saved is lost. It must print the line
+        every user, work profiles included); state the app has not saved is
+        lost, and Android decides which screen the next start shows. It must print the line
         ``uiprobe-exit:0`` with its line feed (a carriage return before the
         line feed is allowed) as the last line that is not empty, and no other
         line that is not empty (empty lines are ignored), or nothing more is

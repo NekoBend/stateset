@@ -99,7 +99,7 @@ A launch that cannot be confirmed raises `LaunchFailedError` (`launch_failed`, e
 | `start_failed` | The reply holds no control character, and it has an `Error` line or ends with a non-zero status. The app may still have started. | `output`; `exit_status` when not 0. |
 | `other_activity` | A reply that is a success in every other way names an activity of another app, or of the system owner `android` such as its chooser `android/com.android.internal.app.ResolverActivity`, and the app was still not in front after the wait. The app may still have started. | `output` and `activity`, both escaped. |
 | `unexpected_output` | The reply holds a control character, or it is not as required in a way that no other row names. The app may still have started. | `output`: the line at fault or else the first line that is not blank, cut to 200 characters and escaped. |
-| `start_timeout` | The reply to `am start` did not come, or did not end, in time. Whether the app started is unknown; it may still have started. | `timeout`: the silence allowed. |
+| `start_timeout` | The start was sent, and reading its reply ran out of time (also when a part of the reply came). Whether the app started is unknown; it may still have started. | `timeout`: the silence allowed. |
 | `not_in_front` | The reply is a success that names the package, but the app did not come to the front in time. The app may still have started. | `foreground` and `timeout`. |
 
 Other errors:
@@ -112,7 +112,7 @@ Other errors:
 | `AdbError` with `reason` `launch_interrupted` | A read of the app in front swallowed the error of a failed request (see [Requests and failures during launch()](#requests-and-failures-during-launch)). |
 | `DeviceNotFoundError` with `pin_not_proven` or `device_changed` | Pinned device only (see step 3 and [launch() on a pinned device](#launch-on-a-pinned-device)). |
 
-Other device errors, a timeout of any other request included, propagate unchanged, apart from the `force_stopped` detail of step 3.
+Other device errors, a timeout of any other request included, propagate unchanged, with two exceptions: the `force_stopped` detail of step 3, and an error that a read of the app in front swallowed, which becomes `launch_interrupted`.
 
 ### Requests and failures during launch()
 
@@ -217,7 +217,7 @@ Anything else is a failure: a vibrate command that does not report success, outp
 
 Every `InputFailedError` has the `details` `command` (`vibrate`), `duration_ms` and `reason`.
 
-When the complete reply says that no vibrate command ran:
+When the reply is exactly the complete lines with which the request says that it ran no vibrate command, and nothing else:
 
 | reason | when | extra details |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ For any other reply that does not count as success, the first row that fits coun
 | `unexpected_output` | The reply is over 65536 characters. |
 | `no_exit_status` | The reply is empty, or nothing follows the level line, or the reply starts with the level line and is cut before its last line feed. |
 | `exit_status` | The reply starts with the level line, and its last line is `uiprobe-exit:N` with N from 1 to 255 written without leading zeros. `details` also hold `exit_status`, the N. |
-| `unexpected_output` | Every other reply, also one that says that no vibrate command ran but is cut. |
+| `unexpected_output` | Every other reply, also one that says that no vibrate command ran but is cut or has another line, an empty one included. |
 
 With these reasons, `details` can also hold:
 

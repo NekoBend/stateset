@@ -25,10 +25,10 @@ def _add_launch_parser(add_parser: Callable[..., _Parser]) -> None:
             "Start the app PACKAGE through its launcher activity (read with"
             " cmd package resolve-activity, started with am start -W --user"
             " current) and wait until it is the foreground app. With --restart"
-            " the app is stopped first (am force-stop --user current), so it"
-            " starts a fresh task; state it has not saved is lost. It starts"
-            " the app on whatever device is selected. Exit 15 (launch_failed)"
-            " when the launcher activity cannot be read (nothing is started"
+            " the app is stopped first (am force-stop --user current); state"
+            " it has not saved is lost. Android decides which screen it then"
+            " shows. The command starts the app on whatever device is"
+            " selected. Exit 15 (launch_failed) when the launcher activity cannot be read (nothing is started"
             " then), the stop of --restart fails, am start does not report"
             " success, or the app is not in front within the timeout."
         ),
@@ -38,7 +38,7 @@ def _add_launch_parser(add_parser: Callable[..., _Parser]) -> None:
     launch.add_argument(
         "--restart",
         action="store_true",
-        help="stop the app first, so it starts a fresh task",
+        help="stop the app first; state it has not saved is lost",
     )
     launch.add_argument(
         "--timeout",
