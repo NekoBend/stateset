@@ -184,8 +184,8 @@ It is `stateset vibrate` (see [Making the device vibrate](commands.md#making-the
 
 ### Arguments of vibrate()
 
-- `ms` is an int from 1 to `stateset.MAX_VIBRATE_MS` (5000; default `stateset.DEFAULT_VIBRATE_MS`, 500).
-- Another type, a bool included, raises `TypeError`, and a value outside the range raises `ValueError`, before the adb server is contacted.
+- `ms` is a plain `int` from 1 to `stateset.MAX_VIBRATE_MS` (5000; default `stateset.DEFAULT_VIBRATE_MS`, 500).
+- Another type, a bool or another subclass of `int` included, raises `TypeError`, and a value outside the range raises `ValueError`, before the adb server is contacted.
 
 ### What vibrate() sends, step by step
 
@@ -209,7 +209,7 @@ It sends one shell request, once, never resent. In that request:
 
 ### What counts as success for vibrate()
 
-The reply must be exactly the two complete lines `uiprobe-api:LEVEL` and `uiprobe-exit:0`.
+The reply must be exactly two complete lines: the level line and `uiprobe-exit:0`. "The level line" is here the complete first line `uiprobe-api:LEVEL` with a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less).
 
 Anything else is a failure: a vibrate command that does not report success, output without the request's shape, an empty line, or a reply cut before its last line feed.
 
@@ -225,7 +225,7 @@ When the reply is exactly the complete lines with which the request says that it
 | `api_level_unknown` | The level is any other value that cannot be used (see step 1). | - |
 | `duration_over_limit` | API 26 to 28 and `ms` is over 200. | `api_level`, `max_duration_ms` (200) |
 
-For any other reply that does not count as success, the first row that fits counts. "The level line" is here the complete first line `uiprobe-api:LEVEL` with a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less).
+For any other reply that does not count as success, the first row that fits counts. "The level line" is the one described under [What counts as success for vibrate()](#what-counts-as-success-for-vibrate).
 
 | reason | when |
 | --- | --- |
@@ -245,7 +245,7 @@ Other errors:
 
 | error | when |
 | --- | --- |
-| `TypeError` | `ms` is not an int (a bool included). |
+| `TypeError` | `ms` is not a plain `int`. |
 | `ValueError` | `ms` is outside the range. |
 | `AdbError` (exit 10) | A reply over 64 MiB (67108864 bytes), refused first by adb's transport. |
 | `AdbError` | A connection error that adb reports. |
