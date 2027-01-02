@@ -3,7 +3,8 @@
 A shell request whose command starts with an entry of the fixed floor of
 `adbwire.pin` (written out in tests/adbwire/request_checks.py), or with a prefix
 that a class of the device declares in `_CHANGING_PREFIXES`, counts as changing even
-when the caller marks it read-only. The app mixin declares ``am `` and ``monkey ``,
+when the caller marks it read-only. The animations mixin declares ``settings put
+global ``, the app mixin ``am `` and ``monkey ``,
 the dark mode mixin ``cmd uimode night ``, the font size mixin ``settings put system
 font_scale `` and ``settings delete system font_scale``, the rotation mixin
 ``settings put system `` and ``settings delete system ``, the vibrate mixin the
@@ -28,6 +29,7 @@ import pytest
 
 import stateset
 from adbwire.pin import _class_floor, _PinMixin
+from stateset.animations import _AnimationsMixin
 from stateset.apps import _AppsMixin
 from stateset.change import _ChangeMixin
 from stateset.clipboard import _ClipboardSetMixin, _ClipState
@@ -45,6 +47,7 @@ from tests.adbwire.request_checks import (
     _OtherMixin,
     writes,
 )
+from tests.animations_device import AnimationsAndroid
 from tests.clip_device import ClipAndroid
 from tests.dark_mode_device import DarkModeAndroid
 from tests.fake_device import El, Screen
@@ -60,14 +63,16 @@ STATESET_DIR = Path(stateset.__file__).parent
 SETTINGS = ("settings put system ", "settings delete system ")
 FONT = ("settings put system font_scale ", "settings delete system font_scale")
 NIGHT = "cmd uimode night "
+GLOBAL = ("settings put global ",)
 DECLARED = {
+    _AnimationsMixin: GLOBAL,
     _AppsMixin: ("am ", "monkey "),
     _DarkModeMixin: (NIGHT,),
     _FontSizeMixin: FONT,
     _RotationMixin: SETTINGS,
     _VibrateMixin: (VIBRATE_SCRIPT_START,),
 }
-STATE_FLOOR = (*FIXED, VIBRATE_SCRIPT_START, *SETTINGS, *FONT, NIGHT)
+STATE_FLOOR = (*FIXED, VIBRATE_SCRIPT_START, *SETTINGS, *FONT, NIGHT, *GLOBAL)
 # A command for each entry of the floor of stateset's device.
 FLOOR_COMMANDS = (
     "input tap 1 2",
@@ -78,6 +83,7 @@ FLOOR_COMMANDS = (
     "cmd uimode night yes",
     "settings put system font_scale 1.3",
     "settings delete system font_scale",
+    "settings put global window_animation_scale 0.0",
     VIBRATE_SCRIPT_START + "x",
 )
 
@@ -90,6 +96,7 @@ _HelperDevice = type(
     (
         _ReadDevice,
         _ClipboardSetMixin,
+        _AnimationsMixin,
         _AppsMixin,
         _DarkModeMixin,
         _FontSizeMixin,
@@ -137,6 +144,7 @@ def written_in_the_package(name: str) -> set[tuple[str, str]]:
 
 def test_prefixes_are_declared_only_in_the_class_bodies_of_mixins() -> None:
     assert written_in_the_package("_CHANGING_PREFIXES") == {
+        ("animations.py", "_AnimationsMixin"),
         ("apps.py", "_AppsMixin"),
         ("darkmode.py", "_DarkModeMixin"),
         ("fontsize.py", "_FontSizeMixin"),
@@ -216,7 +224,7 @@ def test_every_declared_prefix_counts() -> None:
 
     class Third:
         _CHANGING_PREFIXES: ClassVar[tuple[str, ...]] = (
-            "settings put global ",
+            "settings put secure ",
             "settings put a ",
         )
 
@@ -224,11 +232,12 @@ def test_every_declared_prefix_counts() -> None:
     for command in (
         EXTRA + "off",
         "cmd power reboot",
-        "settings put global a 1",
+        "settings put secure a 1",
+        "settings put a 1",
         "cmd x",
     ):
         device._shell_text(command, read_only=True)
-    assert device.calls == [(True, True)] * 3 + [(False, False)]
+    assert device.calls == [(True, True)] * 4 + [(False, False)]
 
 
 def test_a_declaration_changed_between_requests_counts_at_once() -> None:
@@ -380,7 +389,13 @@ def _screens() -> tuple[Screen, ...]:
     )
 
 
-class _ClipStateAndroid(ClipAndroid, DarkModeAndroid, FontSizeAndroid, RotationAndroid):
+class _ClipStateAndroid(
+    ClipAndroid,
+    AnimationsAndroid,
+    DarkModeAndroid,
+    FontSizeAndroid,
+    RotationAndroid,
+):
     """The clipboard helper's device with every state that is set."""
 
 
@@ -449,6 +464,7 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
         device.set_rotation("landscape"),
         device.set_dark_mode("on"),
         device.set_font_size(1.3),
+        device.set_animations("off"),
     ):
         pass
     sending: dict[type, list[str]] = {}
@@ -460,13 +476,14 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
         sending.setdefault(owner, []).append(command)
     # Every mixin sent something, and nothing else sent unmarked.
     assert set(sending) == {_AppsMixin, _VibrateMixin}
-    assert {*sending, _DarkModeMixin, _FontSizeMixin, _RotationMixin} == set(DECLARED)
+    unsent = {_AnimationsMixin, _DarkModeMixin, _FontSizeMixin, _RotationMixin}
+    assert {*sending, *unsent} == set(DECLARED)
     # Stop and start, stop, start; one vibrate script.
     assert len(sending[_AppsMixin]) == 4
     assert len(sending[_VibrateMixin]) == 1
     # The changes and, in the other order, their putting back.
-    assert [changes for _, changes in written] == [True] * 6
-    order = (_RotationMixin, _DarkModeMixin, _FontSizeMixin)
+    assert [changes for _, changes in written] == [True] * 8
+    order = (_RotationMixin, _DarkModeMixin, _FontSizeMixin, _AnimationsMixin)
     order += order[::-1]
     for (command, _), owner in zip(written, order, strict=True):
         assert command.startswith(DECLARED[owner])

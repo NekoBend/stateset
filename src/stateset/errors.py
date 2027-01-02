@@ -9,7 +9,7 @@ class StateFailedError(AdbwireError):
     """A state of the device could not be read, or is not the one asked for.
 
     ``details`` hold ``state``, the name of the state (``"rotation"``,
-    ``"dark-mode"`` or ``"font-size"``), and ``reason``:
+    ``"animations"``, ``"dark-mode"`` or ``"font-size"``), and ``reason``:
 
     - ``unsupported``: the device's Android does not have the state or the value
       asked for. Nothing that changes the device was sent.

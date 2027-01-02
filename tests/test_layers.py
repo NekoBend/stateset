@@ -11,8 +11,8 @@ outside `stateset.cli` imports stateset's own.
 Every module can be imported first, in a cold import (every package
 unloaded); the command line loads with the other command lines blocked, and the
 modules outside `stateset.cli` load with every command line blocked.
-`stateset.Device` is `uiprobe.Device` plus the app, dark mode, font size,
-rotation and vibration mixins. The
+`stateset.Device` is `uiprobe.Device` plus the animations, app, dark mode, font
+size, rotation and vibration mixins. The
 clipboard mixin holds stateset's side of the paste route (the helper and the
 clipboard) and is not part of that class. `apps.py` and `launch.py` re-export
 the names they promise from `uiprobe.device.screen` as the same objects.
@@ -35,6 +35,7 @@ import stateset.apps
 import stateset.launch
 import uiprobe
 import uiprobe.device.screen
+from stateset.animations import _AnimationsMixin
 from stateset.apps import _AppsMixin
 from stateset.change import _ChangeMixin
 from stateset.clipboard import _ClipboardSetMixin
@@ -77,6 +78,7 @@ SHARED_CLI = "uiprobe._clishared"
 LIBRARY = frozenset(
     {
         "stateset",
+        "stateset.animations",
         "stateset.apps",
         "stateset.change",
         "stateset.clipboard",
@@ -319,6 +321,7 @@ def test_the_modules_below_the_command_line_load_without_any() -> None:
 STATE_METHODS = frozenset(
     {
         "launch",
+        "set_animations",
         "set_dark_mode",
         "set_font_size",
         "set_rotation",
@@ -375,6 +378,7 @@ def test_the_device_is_the_read_device_plus_the_state_mixins() -> None:
     device = stateset.Device
     assert device.__bases__ == (
         _ReadDevice,
+        _AnimationsMixin,
         _AppsMixin,
         _DarkModeMixin,
         _FontSizeMixin,
@@ -535,6 +539,7 @@ def test_the_mixins_replace_nothing_of_the_read_device() -> None:
         # On the device itself too; it is made with the same arguments.
         assert vars_of(stateset.Device, name) is vars_of(_ReadDevice, name), name
     mixins = (
+        _AnimationsMixin,
         _AppsMixin,
         _ChangeMixin,
         _DarkModeMixin,

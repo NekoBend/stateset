@@ -1,15 +1,16 @@
 """stateset: change the state of an Android device.
 
-Start and stop an app, set the dark mode, the font size and the rotation of the
-screen and vibrate (`Device`, which is `uiprobe.Device` plus these), and the
-clipboard helper that the paste route of `uidrive` uses to put text on the clipboard
-and clear it.
+Start and stop an app, turn the animations off, set the dark mode, the font size
+and the rotation of the screen and vibrate (`Device`, which is `uiprobe.Device`
+plus these), and the clipboard helper that the paste route of `uidrive` uses to put
+text on the clipboard and clear it.
 """
 
 # Also written in pyproject.toml; tests/test_version.py checks that they match.
 __version__ = "0.1.0a1.dev0"
 
 from adbwire.errors import InputFailedError
+from stateset.animations import MAX_ANIMATION_SCALE, AnimationsChange
 from stateset.apps import START_MIN_WAIT
 from stateset.darkmode import DARK_MODES, DarkModeChange
 from stateset.device import Device
@@ -41,6 +42,7 @@ from uiprobe.errors import (
 __all__ = [
     "DARK_MODES",
     "DEFAULT_VIBRATE_MS",
+    "MAX_ANIMATION_SCALE",
     "MAX_FONT_SIZE",
     "MAX_VIBRATE_MS",
     "MIN_FONT_SIZE",
@@ -49,6 +51,7 @@ __all__ = [
     "START_MIN_WAIT",
     "AdbError",
     "AdbServerUnavailableError",
+    "AnimationsChange",
     "DarkModeChange",
     "Device",
     "DeviceNotFoundError",

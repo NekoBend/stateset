@@ -1,6 +1,6 @@
 # stateset commands
 
-`stateset` changes the state of the device: `launch` starts an app, `dark-mode` sets the dark mode, `font-size` sets the font size, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
+`stateset` changes the state of the device: `launch` starts an app, `animations` turns the animations off or on, `dark-mode` sets the dark mode, `font-size` sets the font size, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
 
 ## Launching an app
 
@@ -63,6 +63,71 @@ Limit: the `LaunchState:` values seen and accepted are `COLD`, `WARM`, `HOT` and
 With `--json` the result is a `uiprobe.action/1` object (see [Output formats](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md)); `restart` is always written.
 
 `stateset launch` stops the app only with `--restart`. A pressing crawl of [uicrawl](https://github.com/NekoBend/uicrawl) has the opposite default.
+
+## Turning the animations off
+
+`stateset animations VALUE` turns the animations of the selected device off or on, for example so that an automatic test does not meet a screen that is still moving.
+
+| `VALUE` | Meaning |
+| --- | --- |
+| `off` | no animations: the three factors are 0 |
+| `on` | the normal length: the three factors are 1.0 |
+| `WINDOW,TRANSITION,ANIMATOR` | three factors to the normal length, such as `1.0,0.5,1.0` |
+
+The three factors are for a window that opens or closes, for the change from one screen to another and for the animations that apps make with Android's animators. With them, a device where they differed can be put back. Each is a plain decimal number from 0 to 10 with at most 32 characters; when it has a decimal point, a digit stands on each side. Anything else is a usage error (exit 2) before the adb server is contacted:
+
+```console
+$ stateset -s emulator-5554 animations off
+animations: 1.0,0.5,1.0 -> off
+to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 animations "1.0,0.5,1.0"
+$ stateset -s emulator-5554 animations off
+animations: off (no change)
+$ stateset -s emulator-5554 animations 0
+stateset: error: VALUE needs on, off or three plain decimal numbers from 0 to 10 (each at most 32 characters) with commas between them, such as 1.0,0.5,1.0, not '0'
+```
+
+The factors stay until somebody changes them. The command that puts them back is built as for [`rotation`](#setting-the-rotation); three factors stand in quotes, which keep their exact digits in PowerShell too.
+
+With `--json` the result is `{"schema": "uiprobe.action/1", "action": "animations", "before": "on", "after": "off", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are `"on"`, `"off"` or the three factors, such as `"1.0,0.5,1.0"`. `changed` is `false` when the device already had the value asked for.
+
+### What animations reads and sends
+
+1. **Read** the three settings, in one request:
+
+   `settings get global window_animation_scale; echo uiprobe-exit:$?; settings get global transition_animation_scale; echo uiprobe-exit:$?; settings get global animator_duration_scale; echo uiprobe-exit:$?`
+
+   Each must print one plain decimal number from 0 to 10 with at most 32 characters, or `null` (not set, which counts as 1.0), with exit status 0. Anything else stops here, and nothing that changes the device is sent.
+
+2. **Compare.** When the three factors are already the ones asked for, no change is sent. `1`, `1.0` and `1.00` are the same here.
+3. **Change**, in one request that is sent once and never resent:
+
+   `settings put global window_animation_scale WINDOW && settings put global transition_animation_scale TRANSITION && settings put global animator_duration_scale ANIMATOR; echo uiprobe-exit:$?`
+
+4. **Read again** with the request of step 1. Each must hold the text that was written.
+
+### Errors of animations
+
+It exits with 18 (`state_failed`, `details.state` `animations`) in these cases:
+
+| `details.reason` | Meaning | Extra details |
+| --- | --- | --- |
+| `unreadable_before` | The settings could not be read. Nothing that changes the device was sent. | `output` |
+| `unreadable_after` | The change was sent, and the settings could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
+| `not_changed` | The change was sent, and a setting read after it does not hold the text that was written, also when its number is the same. Some of them may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed only `uiprobe-exit:0` |
+
+`before` and `after` are values as in the JSON result. `before_settings` and `after_settings` hold the three settings by their Android names, each as the text that was read, `null` when not set. `output` is as in [Errors of rotation](#errors-of-rotation).
+
+Connection and device errors keep their own codes. When one came while or after the change was sent, the message goes on with `; the setting of the animations may have changed` and what it was at first, and `details` also hold `state` `animations`, `before`, `before_settings` and `may_have_changed` `true`. Without `may_have_changed`, no change was sent.
+
+### Limits of animations
+
+- Exit 0 means that the settings read are the ones asked for, not that nothing moves. What an app moves in its own way, such as a video, a game or a web page, goes on. In battery saver mode Android can turn off the animations of apps whatever the setting says.
+- A setting that holds the text `null` cannot be told from one that is not there.
+- Android stores any text in these settings, also one that is no number (seen on emulators). When another program wrote such a text or a factor above 10, stateset cannot read it (`unreadable_before`) and does not change it; `adb -s SERIAL shell settings put global NAME 1.0` does, for that setting and device and through the same adb server.
+- On a device where a setting was not there, the printed command leaves it at 1.0, which counts the same.
+- When somebody deletes one of the settings, Android goes on with the factor that it had (seen on emulators with Android 7.0 and 16). stateset then reads it as 1.0. `animations off` and then `animations on` makes it so.
+- It was tried on emulators (Android 7.0, 16 and 17), not on a phone. The start of an app was watched there: with factors of 10 its screen moved much longer than with `on`, and with `off` (watched on 7.0 and 16) less long.
+- When another device takes over the serial while the command runs, for example another emulator on the same port, stateset does not notice it.
 
 ## Setting the dark mode
 
@@ -137,7 +202,7 @@ Connection and device errors keep their own codes. When one came while or after 
 - Android 10 refuses the change until the device's first setup is finished (`not_changed`).
 - Cars are not meant: Android may not keep the setting there.
 - When another device takes over the serial while the command runs, for example another emulator on the same port, stateset notices it only by another API level.
-- It was tried on emulators (Android 16 and 17, and the refusal on 7.0), not on a phone. What holds for Android 10 to 15 was read from Android's source.
+- It was tried on emulators (Android 16 and 17, and the refusal on 7.0) and on a Samsung phone (Android 17). What holds for Android 10 to 15 was read from Android's source.
 
 ## Setting the font size
 
@@ -288,7 +353,7 @@ Connection and device errors keep their own codes. When it came while or after t
 - When you stopped a change with an interrupt, or its reply was lost, that second may not be over. Leave a second before you set the rotation again.
 - Going back to `auto` does not put back the number that `user_rotation` held before.
 - `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
-- It was tried on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.
+- It was tried on emulators (Android 7.0, 16, 17 and a foldable with 17) and on a Samsung phone (Android 17), not on a tablet that is built wide, or an app that fixes its rotation.
 
 ## Making the device vibrate
 

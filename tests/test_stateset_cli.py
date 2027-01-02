@@ -173,15 +173,32 @@ def test_help_lists_only_the_commands_of_stateset(capsys):
     assert cli.run(["--help"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("usage: stateset ")
-    assert "{dark-mode,font-size,launch,rotation,vibrate}" in out or "COMMAND" in out
-    for name in ("dark-mode", "font-size", "launch", "rotation", "vibrate"):
+    assert (
+        "{animations,dark-mode,font-size,launch,rotation,vibrate}" in out
+        or "COMMAND" in out
+    )
+    for name in (
+        "animations",
+        "dark-mode",
+        "font-size",
+        "launch",
+        "rotation",
+        "vibrate",
+    ):
         assert f"\n    {name} " in out
     for name in ("tap", "swipe", "key", "type", "dump", "crawl", "devices", "tree"):
         assert f"\n    {name} " not in out
 
 
 def test_each_command_has_its_help(capsys):
-    for command in ("dark-mode", "font-size", "launch", "rotation", "vibrate"):
+    for command in (
+        "animations",
+        "dark-mode",
+        "font-size",
+        "launch",
+        "rotation",
+        "vibrate",
+    ):
         assert cli.run([command, "--help"]) == 0
         assert capsys.readouterr().out.startswith(f"usage: stateset {command} ")
 
@@ -214,7 +231,14 @@ def test_another_command_is_an_invalid_choice(capsys, word):
     assert captured.err.startswith(
         f"stateset: error: argument COMMAND: invalid choice: {word!r}"
     )
-    for allowed in ("dark-mode", "font-size", "launch", "rotation", "vibrate"):
+    for allowed in (
+        "animations",
+        "dark-mode",
+        "font-size",
+        "launch",
+        "rotation",
+        "vibrate",
+    ):
         assert allowed in captured.err
     assert captured.err.count("\n") == 1
 

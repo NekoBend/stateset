@@ -76,6 +76,7 @@ jobs:
           [ -d "$bin" ] || bin=smoke/Scripts
           "$bin"/python -I -c "import stateset; assert 'site-packages' in stateset.__file__"
           "$bin"/stateset --help
+          "$bin"/stateset animations --help
           "$bin"/stateset dark-mode --help
           "$bin"/stateset font-size --help
           "$bin"/stateset launch --help
@@ -91,6 +92,7 @@ jobs:
 
           modules = (
               "stateset",
+              "stateset.animations",
               "stateset.apps",
               "stateset.change",
               "stateset.cli",

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 import stateset
+from stateset.animations import _FORM, MAX_ANIMATION_SCALE, _parse_animations
 from stateset.darkmode import DARK_MODES
 from stateset.fontsize import MAX_FONT_SIZE, MIN_FONT_SIZE, _parse_font_size
 from stateset.rotation import ROTATIONS
@@ -17,6 +18,50 @@ if TYPE_CHECKING:
 
 # The name of the program: the start of its usage, error and warning lines.
 PROGRAM: Final = "stateset"
+
+
+def _add_animations_parser(add_parser: Callable[..., _Parser]) -> None:
+    animations = add_parser(
+        "animations",
+        allow_abbrev=False,
+        help="turn the animations of the device off or on",
+        description=(
+            "Turn the animations of the device off or on, for example for steadier"
+            " tests. stateset reads the three settings window_animation_scale,"
+            " transition_animation_scale and animator_duration_scale, sends the"
+            " change once with settings put global, and reads them again. When"
+            " they are already the ones asked for, it sends no change. They stay"
+            " until somebody changes them; after a change the text output names"
+            " the command that puts them back. Exit 18 (state_failed) when the"
+            " settings cannot be read before the change (nothing is changed then)"
+            " or after it, or when they are not the ones asked for after it. Exit 0"
+            " means that the settings read are the ones asked for, not that nothing"
+            " moves: what an app moves in its own way, such as a video or a web"
+            " page, goes on."
+        ),
+    )
+    _add_common_options(animations, in_command=True)
+    animations.add_argument(
+        "value",
+        metavar="VALUE",
+        type=_animations,
+        help=(
+            "off, on (the normal length, 1.0) or three factors with commas between"
+            " them, for windows, for the change from one screen to another and for"
+            " the animations of apps, for example 1.0,0.5,1.0; each a plain"
+            f" decimal number from 0 to {MAX_ANIMATION_SCALE}, at most 32 characters,"
+            " with a digit on each side of a decimal point"
+        ),
+    )
+
+
+def _animations(text: str) -> str:
+    """Check ``VALUE`` of ``animations`` as it is read."""
+    if _parse_animations(text) is None:
+        shown = repr(text[:40]) + ("..." if len(text) > 40 else "")
+        msg = f"VALUE needs {_FORM}, not {shown}"
+        raise _UsageError(msg)
+    return text
 
 
 def _add_dark_mode_parser(add_parser: Callable[..., _Parser]) -> None:
@@ -233,10 +278,11 @@ def _vibrate_ms(text: str) -> int:
 
 
 def _build_parser() -> _Parser:
-    """Return the parser of the `stateset` program: ``dark-mode``,
-    ``font-size``, ``launch``, ``rotation`` and ``vibrate``."""
+    """Return the parser of the `stateset` program: ``animations``,
+    ``dark-mode``, ``font-size``, ``launch``, ``rotation`` and ``vibrate``."""
     parser = _new_parser(PROGRAM, stateset.__version__)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    _add_animations_parser(commands.add_parser)
     _add_dark_mode_parser(commands.add_parser)
     _add_font_size_parser(commands.add_parser)
     _add_launch_parser(commands.add_parser)
