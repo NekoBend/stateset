@@ -132,6 +132,9 @@ _CLEANUP_MARKERS: Final = (
 )
 _ALL_GONE: Final = frozenset({"uiprobe-rm:0", "uiprobe-jar:gone", "uiprobe-oat:gone"})
 
+CLEARED: Final = "cleared"
+"""The helper's word that the clipboard is cleared."""
+
 _CLEAR_BYTE: Final = b"x"
 _HELPER_ERROR: Final = re.compile(r"error: ([A-Za-z0-9_.$]{1,200})")
 
@@ -223,6 +226,7 @@ class _ClipboardSetMixin(_StateSetState):
             changing=True,
             dispatch=self._dispatch(state, state.deadline),
         )
+        self._time(state)  # a slow answer must not carry the jar past the limit
         self._send_stream(stream, data, "push")
         self._helper_said(stream, PLACED, "push", HELPER_WRITE_TIMEOUT, state)
         state.step = "set_clip"
@@ -241,7 +245,7 @@ class _ClipboardSetMixin(_StateSetState):
         """Have the helper clear the clipboard and wait for its ``cleared``."""
         state.step = "clear"
         self._send_stream(stream, _CLEAR_BYTE, "clear")
-        self._helper_said(stream, "cleared", "clear", HELPER_CLEAR_TIMEOUT, state)
+        self._helper_said(stream, CLEARED, "clear", HELPER_CLEAR_TIMEOUT, state)
         state.cleared = True
 
     def _prove_boot(self, state: _ClipState) -> None:
@@ -300,7 +304,9 @@ class _ClipboardSetMixin(_StateSetState):
         only a class name from `KNOWN_HELPER_ERRORS` is. The wait ends at one
         absolute time (`timeout` from now, or `until`, and never after the
         route's own end), which lines and partial reads do not extend. A
-        stream that fails or ends moves the pin epoch.
+        stream that fails or ends moves the pin epoch. A `word` that is read
+        only after that time (the host paused) is refused like one that never
+        came; ``cleared`` alone still counts, because it stays true.
         """
         end = min(
             until if until is not None else self._clock() + timeout, state.deadline
@@ -320,14 +326,14 @@ class _ClipboardSetMixin(_StateSetState):
                     raise _helper_ended(step) from None
                 if error.details.get("reason") != "timeout":
                     raise
-                msg = "the clipboard helper did not answer in time"
-                raise InputFailedError(
-                    msg, details=_details(step=step, reason="helper_timeout")
-                ) from None
+                raise _helper_late(step) from None
             if line is None:
                 self._stream_failed()
                 raise _helper_ended(step)
             if line == word.encode("ascii"):
+                if word != CLEARED and self._clock() >= end:
+                    self._stream_failed()
+                    raise _helper_late(step)
                 return
             failed = _HELPER_ERROR.fullmatch(line.decode("utf-8", "replace"))
             if failed is not None:
@@ -379,7 +385,7 @@ class _ClipboardSetMixin(_StateSetState):
                     self._send_stream(stream, _CLEAR_BYTE, "clear")
                     self._helper_said(
                         stream,
-                        "cleared",
+                        CLEARED,
                         "clear",
                         CLEANUP_CLEAR_TIMEOUT,
                         _ClipState(deadline=self._clock() + CLEANUP_CLEAR_TIMEOUT),
@@ -462,3 +468,9 @@ def _helper_ended(step: str) -> InputFailedError:
     """The helper's stream ended, was reset or was aborted without its answer."""
     msg = "the clipboard helper ended without answering"
     return InputFailedError(msg, details=_details(step=step, reason="no_answer"))
+
+
+def _helper_late(step: str) -> InputFailedError:
+    """The helper's answer did not come, or was not read, within its time."""
+    msg = "the clipboard helper did not answer in time"
+    return InputFailedError(msg, details=_details(step=step, reason="helper_timeout"))
