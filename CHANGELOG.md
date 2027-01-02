@@ -46,6 +46,11 @@ change the API.
 
 ### Changed
 
+- Pasting through the clipboard holds its time limits more strictly: the helper's file
+  is not sent once the paste is out of time, and the helper's word that its file is
+  written or that the text is set ends the paste with an error when it is read too late,
+  for example after the computer was suspended. Its word that the clipboard is cleared
+  still counts then.
 - adbwire is required at the tag of a version, now `v0.1.0a2` ([#6]).
 - With the newer uiprobe, each dump of the screen has a folder of its own on the
   device that only the shell user can enter ([#6]).
