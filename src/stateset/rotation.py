@@ -89,15 +89,24 @@ class _Settings(NamedTuple):
 
 
 class _Read(NamedTuple):
-    """One read of the rotation: the settings, and the words of this display."""
+    """One read of the rotation: the settings, and the words of this display.
+
+    `physical` is the display's own size, None when only a size that was set is
+    known. On a foldable it tells one posture from another.
+    """
 
     settings: _Settings
     words: tuple[str, str, str, str]
+    physical: tuple[int, int] | None
 
     @property
     def word(self) -> str:
         """The rotation as `Device.set_rotation` takes it."""
         return AUTO if self.settings.auto else self.words[self.settings.fixed or 0]
+
+    def same_display(self, other: _Read) -> bool:
+        """Whether `other` was read from a display of the same form and size."""
+        return (self.words, self.physical) == (other.words, other.physical)
 
 
 def _check_rotation(rotation: object) -> str:
@@ -141,17 +150,23 @@ def _setting(lines: list[str], highest: int) -> tuple[int | None] | None:
     return None
 
 
-def _wide(lines: list[str]) -> bool | None:
-    """Whether the display is wide in its natural position, from ``wm size``; None
-    when that cannot be read. The size that was set wins over the physical one."""
+def _display(
+    lines: list[str],
+) -> tuple[tuple[str, str, str, str], tuple[int, int] | None] | None:
+    """The words of the display and its physical size, from ``wm size``; None when
+    that cannot be read. The display's form is that of the size that was set, and
+    without one that of the physical size."""
     sizes: dict[str, tuple[int, int]] = {}
     for line in lines:
         match = _SIZE_LINE.fullmatch(line)
         if match is None or match[1] in sizes:
             return None
         sizes[match[1]] = (int(match[2]), int(match[3]))
-    size = sizes.get("Override") or sizes.get("Physical")
-    return None if size is None else size[0] > size[1]
+    physical = sizes.get("Physical")
+    size = sizes.get("Override") or physical
+    if size is None:
+        return None
+    return _WIDE if size[0] > size[1] else _UPRIGHT, physical
 
 
 def _parse(text: str) -> _Read | None:
@@ -160,10 +175,10 @@ def _parse(text: str) -> _Read | None:
     if sections is None or len(sections) != 3:
         return None
     auto, fixed = _setting(sections[0], 1), _setting(sections[1], 3)
-    wide = _wide(sections[2])
-    if auto is None or fixed is None or wide is None:
+    display = _display(sections[2])
+    if auto is None or fixed is None or display is None:
         return None
-    return _Read(_Settings(auto[0], fixed[0]), _WIDE if wide else _UPRIGHT)
+    return _Read(_Settings(auto[0], fixed[0]), *display)
 
 
 def _write(key: str, value: int | None) -> str:
@@ -265,8 +280,9 @@ class RotationChange:
 
     At the end of a ``with`` block both settings are written back as they were,
     once, also when the block raised. They are left alone when nothing had been
-    changed, and when one of them is no longer what `Device.set_rotation` left:
-    then `StateFailedError` (``changed_meanwhile``) says what they are now. The
+    changed, and when one of them is no longer what `Device.set_rotation` left or
+    the size of the display is another one, as after folding a device: then
+    `StateFailedError` (``changed_meanwhile``) says what they are now. The
     settings are read right before they are written; a change by somebody else
     between the two is overwritten, as Android has no request that does both.
 
@@ -465,7 +481,12 @@ class _RotationMixin(_StateSetState):
 
     def _restore_rotation(self, before: _Read, left: _Settings) -> None:
         """Put the settings of `before` back, if they are still those that
-        `set_rotation` `left`."""
+        `set_rotation` `left`, on the same display.
+
+        A foldable keeps the settings for each posture, and the two can be the
+        same by chance: written in the other posture, they would change that one
+        and leave the one that was changed as it is.
+        """
         try:
             now = self._read_rotation_before()
         except AdbwireError as error:
@@ -473,6 +494,13 @@ class _RotationMixin(_StateSetState):
         if now.settings != left:
             msg = (
                 "the rotation was changed meanwhile and is left as it is:"
+                f" now {_described(now)}, at first it was {_described(before)}"
+            )
+            raise _state_failed("changed_meanwhile", msg, before=before, after=now)
+        if not now.same_display(before):
+            msg = (
+                "the display changed meanwhile, as when a device is folded or"
+                " unfolded, and the rotation is left as it is:"
                 f" now {_described(now)}, at first it was {_described(before)}"
             )
             raise _state_failed("changed_meanwhile", msg, before=before, after=now)

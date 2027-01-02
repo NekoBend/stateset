@@ -660,6 +660,39 @@ def test_with_leaves_a_rotation_that_was_changed_meanwhile(fake_adb):
     assert (android.auto, android.fixed) == (0, 3)
 
 
+@pytest.mark.parametrize(
+    ("folded", "now"),
+    [((640, 320), "landscape"), ((300, 640), "portrait")],
+    ids=["other-form", "other-size"],
+)
+def test_with_leaves_the_rotation_of_another_posture(fake_adb, folded, now):
+    # Each posture of a foldable has its own settings. Here those of the folded
+    # one are by chance the ones that the block had set in the other one.
+    android = make(fake_adb, auto=0, fixed=3)
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_rotation("portrait"),
+    ):
+        android.display = folded
+    assert info.value.message == (
+        "the display changed meanwhile, as when a device is folded or unfolded, and"
+        f" the rotation is left as it is: now {described(now, 0, 0)},"
+        f" at first it was {described('reverse-landscape', 0, 3)}"
+    )
+    assert info.value.details["reason"] == "changed_meanwhile"
+    assert info.value.details["before"] == "reverse-landscape"
+    assert info.value.details["after"] == now
+    assert sent(fake_adb) == [READ, fixed_command(0), READ, READ]
+    assert (android.auto, android.fixed) == (0, 0)
+
+
+def test_with_puts_back_when_only_a_size_of_the_same_form_was_set(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+    with connect(fake_adb).set_rotation("portrait"):
+        android.override_size = (200, 400)
+    assert (android.auto, android.fixed) == (0, 3)
+
+
 NOTES = {
     "changed_meanwhile": (
         f"{CHANGED_MEANWHILE}{described('reverse-landscape', 0, 3)}, {AT_FIRST}"

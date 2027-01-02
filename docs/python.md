@@ -212,11 +212,11 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 
 - The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; Android may then write 0 into it by itself, which counts as put back when the device said that it deleted the setting. Then they are read again.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- The settings are left as they are when either of them is no longer what `set_rotation()` left. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
+- The settings are left as they are when either of them is no longer what `set_rotation()` left, or when the size of the display or its form (upright or wide) is no longer the same, as after folding a device. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
 - The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - Android can write 0 into a setting shortly after it was deleted (seen with API 36 and on a foldable with API 37). So with one block inside another, or one right after another, a block can find a setting that was not set at first and now reads 0. That counts as changed, so this block leaves the settings as they are and raises.
-- On a foldable, a block that folds or unfolds the device, or that ends right after another change, may not get the old rotation back ([limits](commands.md#limits-of-rotation)).
+- On a foldable, go back to the posture in which the block began before it ends: in another posture the settings are left as they are, and the error says so. A block that ends right after another change may not get the old rotation back either ([limits](commands.md#limits-of-rotation)).
 - When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
 - When `set_rotation()` itself raised, the block is not entered and nothing is put back.
 
@@ -229,7 +229,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 | `unreadable_before` | The rotation could not be read before a change. Nothing that changes the device was sent. At the end of a `with` block the message goes on with `; the rotation was not put back`. | `output`; at the end of a `with` block also `before`, `before_settings` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
 | `not_changed` | The change was sent, and the rotation or its settings read after it are not those asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
-| `changed_meanwhile` | End of a `with` block only: the settings are no longer those that were set. Nothing that changes the device was sent. | `before`, `before_settings` (before the block), `after`, `after_settings` (now) |
+| `changed_meanwhile` | End of a `with` block only: the settings are no longer those that were set, or the display is no longer the same. Nothing that changes the device was sent. | `before`, `before_settings` (before the block), `after`, `after_settings` (now) |
 
 The values of these details are described in [Errors of rotation](commands.md#errors-of-rotation). At the end of a `with` block, `before` is always the rotation before the block: the one to be put back.
 
