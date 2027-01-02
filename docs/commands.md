@@ -122,7 +122,7 @@ It exits with 18 (`state_failed`, `details.state` `dark-mode`) in these cases:
 | `unsupported` | This Android does not have the dark mode or the value asked for. Nothing that changes the device was sent. | `api_level` |
 | `unreadable_before` | The dark mode could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the dark mode could not be read after it. The device may have changed. | `before`, `output` |
-| `not_changed` | The change was sent, and the dark mode read after it is not the one asked for, or a device of another API level answered. | `before`, `after`; `output` when the change did not report success. For another API level instead of `output`: `before_api_level`, `after_api_level` |
+| `not_changed` | The change was sent, and the dark mode read after it is not the one asked for, or a device of another API level answered with a dark mode that can be read. | `before`, `after`; `output` when the change did not report success. For another API level instead of `output`: `before_api_level`, `after_api_level` |
 
 `before`, `after` and `output` are as in [Errors of rotation](#errors-of-rotation), with the values of `MODE`.
 

@@ -295,6 +295,7 @@ def test_another_api_level_after_the_change_is_an_error(fake_adb):
         "before_api_level": 36,
         "after_api_level": 32,
     }
+    assert sent(fake_adb) == [READ, ON, READ]
 
 
 def test_an_old_level_after_the_change_is_unreadable(fake_adb):
@@ -458,6 +459,20 @@ def test_with_sends_nothing_to_a_device_of_another_api_level(fake_adb, start):
         "after_api_level": 32,
     }
     assert sent(fake_adb) == [READ, ON, READ, READ]
+
+
+def test_another_api_level_after_the_putting_back_is_an_error(fake_adb):
+    android = make(fake_adb)
+    android.read_replies[4] = reply("32")
+    with pytest.raises(StateFailedError) as info, connect(fake_adb).set_dark_mode("on"):
+        pass
+    assert info.value.message == (
+        "the change back was sent, but another device answers under this serial: its"
+        " API level is 32 and its dark mode off, at first they were 36 and off"
+    )
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["after_api_level"] == 32
+    assert sent(fake_adb) == [READ, ON, READ, READ, OFF, READ]
 
 
 @pytest.mark.parametrize("answer", [b"garbage\n", Reset()], ids=["text", "reset"])

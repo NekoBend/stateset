@@ -175,9 +175,9 @@ class DarkModeChange(_StateChange):
             dark mode asked for.
 
     At the end of a ``with`` block the old one is set again, once, also when the
-    block raised. It is left alone when nothing had been changed, and when it is
-    no longer the one that `Device.set_dark_mode` left or a device of another API
-    level answers, as after another emulator took the serial: then
+    block raised. It is left alone when nothing had been changed, and when the one
+    read then is no longer the one that `Device.set_dark_mode` left or comes from a
+    device of another API level, as after another emulator took the serial: then
     `StateFailedError` (``changed_meanwhile``) says what it is now. It is read
     right before it is set; a change by somebody else between the two is
     overwritten, as Android has no request that does both.
@@ -233,8 +233,9 @@ class _DarkModeMixin(_ChangeMixin):
             StateFailedError: This Android does not have `mode`
                 (``unsupported``, no change sent), the dark mode could not be
                 read before (``unreadable_before``, no change sent) or after the
-                change (``unreadable_after``), or it is not the one asked for
-                after it (``not_changed``).
+                change (``unreadable_after``), or the read after the change
+                shows another one than asked for or another API level
+                (``not_changed``).
             AdbError: The adb protocol or a command failed. When it came
                 while or after the change was sent, the message says that the
                 dark mode may have changed, and ``details`` hold

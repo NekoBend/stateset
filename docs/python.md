@@ -206,7 +206,7 @@ The requests are listed in [What dark-mode reads and sends](commands.md#what-dar
 
 - The dark mode is read, set to the old one, once, and read again, also when the block raised.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- When the dark mode is no longer the one that `set_dark_mode()` left, or when a device of another API level answers, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the dark mode is no longer the one that `set_dark_mode()` left, or when a device of another API level answers with a dark mode that can be read, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - Another device that took over the serial in the block is noticed only by its API level: another one of the same level gets the change back when it has the dark mode that was set. A [pinned](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md#what-the-pin-does-not-see) `Device` notices more.
 - When `set_dark_mode()` itself raised, the block is not entered and nothing is put back.
