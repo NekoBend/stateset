@@ -6,9 +6,10 @@ Android keeps the rotation in two system settings: ``accelerometer_rotation``
 display's natural position). Tried on emulators at API 24, 36 and 37 and on a
 foldable at API 37: with the two written in one shell request, the screen of an
 app that does not fix its own rotation turned to each of the four positions.
-Folding the foldable set ``user_rotation`` to 0, and unfolding it did not bring
-the number back. A setting that was never written reads ``null`` (API 24 and
-37); after a deletion API 36 read 0.
+The foldable kept the rotation for each posture: a change reached only the present
+one, and folding or unfolding wrote what held for the other one. A setting that
+was never written or was deleted reads ``null``. At API 36 and on the foldable,
+Android itself wrote 0 less than a second after a deletion.
 
 A natural position of 0 is upright on a phone and wide on a tablet that is
 built wide, so the display's size is read too and decides which number a word
@@ -206,8 +207,9 @@ def _succeeded(answer: str) -> bool:
 def _is_back(now: _Settings, old: _Settings, answer: str) -> bool:
     """Whether `now` is `old` after both were written back with this `answer`.
 
-    A deleted setting can read 0 (API 36). That counts only when the device says
-    that it deleted this one: otherwise the 0 can be one that was written.
+    Android can write 0 into a deleted setting by itself (API 36). That counts
+    only when the device says that it deleted this one: otherwise the 0 can be
+    one that somebody else wrote.
     """
     # `_restore_command` deletes the number first when it deletes both.
     deleted = [at for at in (1, 0) if old[at] is None]
@@ -343,8 +345,8 @@ class _RotationMixin(_StateSetState):
 
         This checks the settings, not the screen: an app that fixes its own
         rotation does not turn, and cars and TVs may ignore the settings. Only
-        the first display is meant. Folding or unfolding a device can change
-        the settings again.
+        the first display is meant. A foldable keeps the rotation for each
+        posture, so folding or unfolding it can change the settings again.
 
         Raises:
             TypeError: `rotation` is not a str.

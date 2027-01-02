@@ -210,12 +210,13 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 
 ### The end of a with block
 
-- The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; it may then read 0 when the device said that it deleted it. Then they are read again.
+- The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; Android may then write 0 into it by itself, which counts as put back when the device said that it deleted the setting. Then they are read again.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
 - The settings are left as they are when either of them is no longer what `set_rotation()` left. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
 - The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
-- With one block inside another, the outer one can find a setting that was not set at first and now reads 0, because the inner one deleted it (seen with API 36). That counts as changed, so the outer block leaves the settings as they are and raises.
+- Android can write 0 into a setting shortly after it was deleted (seen with API 36 and on a foldable with API 37). So with one block inside another, or one right after another, a block can find a setting that was not set at first and now reads 0. That counts as changed, so this block leaves the settings as they are and raises.
+- On a foldable, a block that folds or unfolds the device, or that ends right after another change, may not get the old rotation back ([limits](commands.md#limits-of-rotation)).
 - When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
 - When `set_rotation()` itself raised, the block is not entered and nothing is put back.
 

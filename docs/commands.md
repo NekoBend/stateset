@@ -145,10 +145,11 @@ Connection and device errors keep their own codes. When it came while or after t
 - Cars and TVs may ignore the settings.
 - From Android 16, large screens may ignore the orientation that an app fixes.
 - Only the first display is meant.
-- Folding a foldable set `user_rotation` back to 0, and unfolding it did not bring the number back (seen on an emulator).
+- A foldable keeps the rotation for each posture (seen on an emulator with Android 17). A change reaches only the present posture, and folding or unfolding applies what holds for the other one. Set the rotation again after folding or unfolding, and put it back in each posture in which you changed it.
+- On a foldable, a change sent right after another one can be lost, although exit 0 was right when the settings were read. In one trial on an emulator, `landscape` right after `portrait` ended at `portrait` a moment later; in later trials of the same kind this did not happen again. Android writes `user_rotation` there by itself after some changes, which may be the reason. When it matters, leave a few seconds between two changes and look again.
 - Going back to `auto` does not put back the number that `user_rotation` held before.
 - `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
-- It was tried as shell requests on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.
+- It was tried on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.
 
 ## Making the device vibrate
 
