@@ -1,7 +1,8 @@
 """What the stateset package offers, and how it loads next to the others.
 
 stateset offers the errors its API raises as the very classes of
-`uiprobe.errors` and `adbwire.errors`; the list is written out here. In a cold
+`uiprobe.errors`, `adbwire.errors` and, for `StateFailedError`, its own
+`stateset.errors`; the list is written out here. In a cold
 import, stateset loads before and after each package it is used with.
 `cold_modules`, which makes these imports cold, puts `sys.modules` back.
 """
@@ -16,6 +17,7 @@ import pytest
 
 import adbwire.errors
 import stateset
+import stateset.errors
 import uiprobe.errors
 
 from .cold_import import cold_modules
@@ -47,10 +49,11 @@ def test_the_package_offers_the_errors_of_its_api() -> None:
         if isinstance(getattr(stateset, name), type)
         and issubclass(getattr(stateset, name), uiprobe.errors.UiprobeError)
     )
-    assert offered == sorted((*READ_ERRORS, "InputFailedError"))
+    assert offered == sorted((*READ_ERRORS, "InputFailedError", "StateFailedError"))
     for name in READ_ERRORS:
         assert getattr(stateset, name) is getattr(uiprobe.errors, name), name
     assert stateset.InputFailedError is adbwire.errors.InputFailedError
+    assert stateset.StateFailedError is stateset.errors.StateFailedError
 
 
 @pytest.mark.parametrize(

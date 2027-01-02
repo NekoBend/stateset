@@ -1,9 +1,10 @@
-"""The commands of ``stateset``: launch and vibrate."""
+"""The commands of ``stateset``: launch, rotation and vibrate."""
 
 from __future__ import annotations
 
 import argparse  # noqa: TC003 (the handlers take the parsed namespace)
 import re
+import shlex
 from datetime import UTC, datetime
 
 from adbwire._json import dumps
@@ -67,6 +68,35 @@ def _cmd_launch(args: argparse.Namespace) -> int:
         _emit(dumps(payload))
     else:
         _emit(f"launched {package}")
+    return 0
+
+
+def _cmd_rotation(args: argparse.Namespace) -> int:
+    serial = _single_serial(args)
+    device = Device(
+        serial,
+        adb_server=args.adb_server,
+        adb=args.adb,
+        start_server=args.start_server,
+    )
+    change = device.set_rotation(args.rotation)
+    if args.json:
+        payload: dict[str, object] = {
+            "schema": ACTION_SCHEMA,
+            "action": "rotation",
+            "before": change.before,
+            "after": change.after,
+            "changed": change.changed,
+            "device": {"serial": device.serial},
+        }
+        _emit(dumps(payload))
+    elif change.changed:
+        _emit(f"rotation: {change.before} -> {change.after}")
+        # The same device again: without its serial the command could mean another.
+        chosen = "" if serial is None else f"-s {shlex.quote(serial)} "
+        _emit(f"to put it back: stateset {chosen}rotation {change.before}")
+    else:
+        _emit(f"rotation: {change.after} (no change)")
     return 0
 
 

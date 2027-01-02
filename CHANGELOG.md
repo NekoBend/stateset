@@ -44,6 +44,15 @@ change the API.
     When an old copy may be left or the file cannot be written, the helper does not
     start.
 
+### Added
+
+- `stateset rotation` fixes the screen at `portrait`, `landscape`,
+  `reverse-portrait` or `reverse-landscape`, or lets it follow the device (`auto`).
+- `Device.set_rotation()`; used with `with`, it puts both rotation settings back at
+  the end of the block.
+- `StateFailedError` (`state_failed`, exit code 18), raised when the rotation
+  cannot be read or is not changed as asked.
+
 ### Changed
 
 - Pasting through the clipboard holds its time limits more strictly: the helper's file

@@ -1,6 +1,6 @@
 # stateset commands
 
-`stateset` changes the state of the device: `launch` starts an app and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
+`stateset` changes the state of the device: `launch` starts an app, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
 
 ## Launching an app
 
@@ -63,6 +63,92 @@ Limit: the `LaunchState:` values seen and accepted are `COLD`, `WARM`, `HOT` and
 With `--json` the result is a `uiprobe.action/1` object (see [Output formats](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md)); `restart` is always written.
 
 `stateset launch` stops the app only with `--restart`. A pressing crawl of [uicrawl](https://github.com/NekoBend/uicrawl) has the opposite default.
+
+## Setting the rotation
+
+`stateset rotation ROTATION` fixes the screen of the selected device at one of four positions, or lets it follow the device again. Any other value is a usage error (exit 2) before the adb server is contacted.
+
+| `ROTATION` | Meaning |
+| --- | --- |
+| `portrait` | fixed upright, as seen on the device |
+| `landscape` | fixed wide, as seen on the device |
+| `reverse-portrait` | fixed upside down from `portrait` |
+| `reverse-landscape` | fixed upside down from `landscape` |
+| `auto` | the screen follows how the device is held |
+
+The two reverse values are there so that a device that stood so before can be put back.
+
+```console
+$ stateset -s emulator-5554 rotation landscape
+rotation: auto -> landscape
+to put it back: stateset -s emulator-5554 rotation auto
+$ stateset -s emulator-5554 rotation auto
+rotation: landscape -> auto
+to put it back: stateset -s emulator-5554 rotation landscape
+$ stateset -s emulator-5554 rotation auto
+rotation: auto (no change)
+```
+
+The rotation stays until somebody changes it. The printed command repeats `-s` when you gave it, but no other option.
+
+With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation", "before": "auto", "after": "landscape", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are values of the table above. `changed` is `false` when the device already had the rotation asked for.
+
+### What rotation reads and sends
+
+Android keeps the rotation in two system settings. With `accelerometer_rotation` 1 the screen follows the device; with 0 it is fixed at the number in `user_rotation` (0 to 3, quarter turns from the display's natural position).
+
+1. **Read** both settings and the display's size, in one request:
+
+   `settings get system accelerometer_rotation; echo uiprobe-exit:$?; settings get system user_rotation; echo uiprobe-exit:$?; wm size; echo uiprobe-exit:$?`
+
+   Every command must end with exit status 0. The first setting must read `0`, `1` or `null`, the second `0` to `3` or `null`. `null` means not set, which Android takes as 0. `wm size` must print a `Physical size:` line, an `Override size:` line or both; the override size counts when there is one. Anything else stops here, and nothing that changes the device is sent.
+
+2. **Compare.** When the rotation is already the one asked for, no change is sent.
+3. **Change**, in one request that is sent once and never resent. For a fixed rotation, with its number `N`:
+
+   `settings put system user_rotation N && settings put system accelerometer_rotation 0; echo uiprobe-exit:$?`
+
+   For `auto`, which leaves `user_rotation` as it is:
+
+   `settings put system accelerometer_rotation 1; echo uiprobe-exit:$?`
+
+4. **Read again** with the request of step 1. The rotation read must be the one asked for.
+
+The number for a fixed rotation depends on whether the display is wide in its natural position (its width is larger than its height):
+
+| `ROTATION` | upright display (a phone) | wide display (a tablet built wide) |
+| --- | --- | --- |
+| `portrait` | 0 | 3 |
+| `landscape` | 1 | 0 |
+| `reverse-portrait` | 2 | 1 |
+| `reverse-landscape` | 3 | 2 |
+
+### Errors of rotation
+
+It exits with 18 (`state_failed`, `details.state` `rotation`) in these cases:
+
+| `details.reason` | Meaning | Extra details |
+| --- | --- | --- |
+| `unreadable_before` | The rotation could not be read. Nothing that changes the device was sent. | `output` |
+| `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
+| `not_changed` | The change was sent, and the rotation read after it is not the one asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change did not report success |
+
+- `before` and `after` are one of `portrait`, `landscape`, `reverse-portrait`, `reverse-landscape` and `auto`.
+- `before_settings` and `after_settings` hold `accelerometer_rotation` and `user_rotation` as numbers, `null` when not set.
+- `output` is the start of the reply, without the space around it, cut to 200 characters and escaped. It is missing when the reply is blank. The reply is that of the read, or for `not_changed` that of the change.
+
+Connection and device errors keep their own codes. When one came after the change may have been sent, its message ends with `; the rotation may have changed`, and `details` hold `state` `rotation` and `may_have_changed` `true`.
+
+### Limits of rotation
+
+- Exit 0 proves that the settings changed, not that the screen turned. An app that fixes its own rotation does not turn.
+- Cars and TVs may ignore the settings.
+- From Android 16, large screens may ignore the orientation that an app fixes.
+- Only the first display is meant.
+- Folding a foldable set `user_rotation` back to 0, and unfolding it did not bring the number back (seen on an emulator).
+- Going back to `auto` does not put back the number that `user_rotation` held before.
+- `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
+- It was tried as shell requests on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.
 
 ## Making the device vibrate
 

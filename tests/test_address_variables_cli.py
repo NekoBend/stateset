@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 COMMANDS = (
     ["launch", "com.example.shop"],
     ["launch", "--restart", "com.example.shop"],
+    ["rotation", "landscape"],
     ["vibrate"],
 )
 
