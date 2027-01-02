@@ -141,7 +141,7 @@ Connection and device errors keep their own codes. When one came while or after 
 
 ## Setting the font size
 
-`stateset font-size SIZE` sets the font size of the selected device. `SIZE` is the factor to the normal size: a plain decimal number from 0.25 to 5.0, the range that Android takes, with at most 32 characters. `1.0` is the normal size. Anything else is a usage error (exit 2) before the adb server is contacted:
+`stateset font-size SIZE` sets the font size of the selected device. `SIZE` is the factor to the normal size: a plain decimal number from 0.25 to 5.0, the range that Android takes, with at most 32 characters and a digit before and after the point. `1.0` is the normal size. Anything else is a usage error (exit 2) before the adb server is contacted:
 
 ```console
 $ stateset -s emulator-5554 font-size 1.3
@@ -165,7 +165,7 @@ With `--json` the result is `{"schema": "uiprobe.action/1", "action": "font-size
 
    `settings get system font_scale; echo uiprobe-exit:$?`
 
-   It must print one plain decimal number from 0.25 to 5.0, or `null` (not set, which Android takes as 1.0), with exit status 0. Anything else stops here, and nothing that changes the device is sent.
+   It must print one plain decimal number from 0.25 to 5.0 with at most 32 characters, or `null` (not set, which Android takes as 1.0), with exit status 0. Anything else stops here, and nothing that changes the device is sent.
 
 2. **Compare.** When the font size is already the one asked for, no change is sent. Android keeps it as a 32-bit float, about seven digits: `1.123456789` becomes `1.1234568`. Sizes that are the same one count as the same.
 3. **Change**, in one request that is sent once and never resent:
@@ -184,7 +184,7 @@ It exits with 18 (`state_failed`, `details.state` `font-size`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The font size could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the font size could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the font size read after it is not the one asked for, or the setting is gone. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
+| `not_changed` | The change was sent, and the font size read after it is not the one asked for, or the setting is gone. At the end of a `with` block in Python also: the setting reads 1.0, but the device did not say that it deleted it. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
 
 `before` and `after` are numbers, 1.0 when the setting is not set. `before_settings` and `after_settings` hold `font_scale` as a number, `null` when not set. `output` is as in [Errors of rotation](#errors-of-rotation).
 

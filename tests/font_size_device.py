@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import struct
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from tests.adbwire.fake_adb_server import Reset
@@ -25,10 +26,21 @@ WRITE = re.compile(
 )
 
 
+def nearest_float32(text: str) -> float:
+    """The 32-bit float nearest to a decimal number, without a step between."""
+    (bits,) = struct.unpack("I", struct.pack("f", float(text)))
+    near = [
+        (abs(Fraction(value) - Fraction(text)), number % 2, value)
+        for number in (bits - 1, bits, bits + 1)
+        for value in struct.unpack("f", struct.pack("I", number))
+    ]
+    return min(near)[2]
+
+
 def as_android_writes(text: str) -> str:
     """The factor as Java prints a 32-bit float: the shortest text for it."""
-    wanted = struct.pack("f", float(text))
-    (kept,) = struct.unpack("f", wanted)
+    kept = nearest_float32(text)
+    wanted = struct.pack("f", kept)
     for digits in range(1, 10):
         short = f"{kept:.{digits}g}"
         if struct.pack("f", float(short)) == wanted:

@@ -79,22 +79,30 @@ class _Read(NamedTuple):
         return f"{self.size} (not set)" if self.text is None else str(self.size)
 
 
-def _float32(size: float) -> float:
-    """Round a size in the range to a 32-bit float, as Android keeps it."""
-    step = 2.0**-25  # between two such floats from 0.25 to 0.5
-    while size >= step * 2**24:
-        step *= 2
-    return round(size / step) * step
+def _float32(top: int, bottom: int) -> float:
+    """Round ``top / bottom``, a size in the range, to a 32-bit float, as Android
+    keeps it: to the nearest one, and between two to the even one.
+
+    With whole numbers, as rounding to Python's float first can lead to another one.
+    """
+    bits = 25  # the floats from 0.25 to 0.5 are 2**-25 apart
+    while top * 2**bits >= bottom * 2**24:
+        bits -= 1
+    steps, rest = divmod(top * 2**bits, bottom)
+    if 2 * rest > bottom or (2 * rest == bottom and steps % 2):
+        steps += 1
+    return steps / 2**bits
 
 
-def _as_kept(size: float) -> float:
-    """The shortest decimal number that is the same 32-bit float as `size`.
+def _shortest(kept: float) -> float:
+    """The number with the fewest digits that is the same 32-bit float as `kept`.
 
     Two sizes are the same for Android exactly when these are equal.
     """
-    kept = _float32(size)
     shorter = (float(f"{kept:.{digits}g}") for digits in range(1, 10))
-    return next((n for n in shorter if _in_range(n) and _float32(n) == kept), kept)
+    return next(
+        n for n in shorter if _in_range(n) and _float32(*n.as_integer_ratio()) == kept
+    )
 
 
 def _in_range(size: float) -> bool:
@@ -115,7 +123,7 @@ def _check_font_size(size: object) -> float:
     if not _in_range(value):  # also for nan
         msg = f"size must be from {MIN_FONT_SIZE} to {MAX_FONT_SIZE}, not {value!r}"
         raise ValueError(msg)
-    return _as_kept(value)
+    return _shortest(_float32(*value.as_integer_ratio()))
 
 
 def _parse_font_size(text: str) -> float | None:
@@ -131,7 +139,9 @@ def _parse_font_size(text: str) -> float | None:
     too_small = whole == 0 and fraction < "25"
     if too_small or whole > 5 or (whole == 5 and fraction):
         return None
-    return _as_kept(float(text))
+    digits = match[2] or ""
+    kept = _float32(int(match[1] + digits), 10 ** len(digits))
+    return _shortest(kept)
 
 
 def _parse(reply: str) -> _Read | None:
@@ -162,6 +172,15 @@ def _is_written(now: _Read, wanted: _Read, answer: str) -> bool:
         return (now.size, now.text is None) == (wanted.size, wanted.text is None)
     deleted = _succeeded(answer) and _DELETED in _lines(answer)
     return now.size == _DEFAULT and deleted
+
+
+def _fault(now: _Read, wanted: _Read) -> str:
+    """Why `now` is not `wanted`, for a message (see `_is_written`)."""
+    if wanted.text is not None and now.text is None:
+        return "the setting is not there"
+    if wanted.text is None and now.size == _DEFAULT:
+        return "the device did not say that it deleted the setting"
+    return "the font size is not the one asked for"
 
 
 def _state_failed(
@@ -325,7 +344,7 @@ class _FontSizeMixin(_ChangeMixin):
             raise _state_failed("unreadable_after", msg, before=first, output=reply)
         if not _is_written(after, wanted, answer):
             msg = (
-                f"{name} was sent, but the font size is not the one asked for:"
+                f"{name} was sent, but {_fault(after, wanted)}:"
                 f" now {after.described()}, at first it was {first.described()}"
             )
             raise _state_failed(

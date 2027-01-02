@@ -27,7 +27,7 @@ from stateset import (
     StateFailedError,
     cli,
 )
-from stateset.fontsize import _as_kept
+from stateset.fontsize import _check_font_size, _parse_font_size
 from tests.adbwire.fake_adb_server import Reset
 from tests.fake_device import El, Screen, assert_no_resend_after_drop
 from tests.font_size_device import READ, FontSizeAndroid, as_android_writes
@@ -166,9 +166,41 @@ def test_a_size_with_many_digits_is_kept_as_android_rounds_it(fake_adb, waits, s
 def test_every_size_that_is_written_is_the_same_32_bit_float() -> None:
     for number in range(400):
         size = min(0.25 + number * 4.75 / 399 + 1e-9, 5.0)
-        kept = _as_kept(size)
+        kept = _check_font_size(size)
         assert struct.pack("f", kept) == struct.pack("f", size)
         assert str(kept) == as_android_writes(str(size))
+
+
+# Between 1.0 and the next 32-bit float stands 1.000000059604644775390625.
+MIDPOINT = {
+    "1.0000000596046447": "1.0",
+    "1.000000059604644775390625": "1.0",
+    "1.000000059604644775390626": "1.0000001",
+    "1.0000000596046448": "1.0000001",
+    # Between an odd one and the next: to the even one.
+    "1.000000178813934326171875": "1.0000002",
+    "4.999999761581420898437500": "5.0",
+}
+
+
+@pytest.mark.parametrize(("text", "kept"), MIDPOINT.items())
+def test_a_decimal_is_rounded_once(capsys, fake_adb, text, kept):
+    assert as_android_writes(text) == kept
+    assert _parse_font_size(text) == float(kept)
+    make(fake_adb, "1.3")
+    assert invoke(capsys, fake_adb, "font-size", text)[0] == 0
+    assert sent(fake_adb) == [READ, put(kept), READ]
+
+
+def test_with_leaves_the_next_32_bit_float_that_somebody_wrote(fake_adb):
+    android = make(fake_adb, "1.3")
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_font_size(1.0),
+    ):
+        android.font = "1.0000000596046448"
+    assert info.value.details["reason"] == "changed_meanwhile"
+    assert info.value.details["after"] == 1.0000001
 
 
 @pytest.mark.parametrize("size", [1.0000001, 0.9999999])
@@ -395,6 +427,10 @@ def test_a_setting_that_is_gone_after_the_change_is_not_changed(fake_adb):
     android.read_replies[2] = b"null\nuiprobe-exit:0\n"
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_font_size(1.0)
+    assert info.value.message == (
+        "the change was sent, but the setting is not there: now 1.0 (not set), at"
+        " first it was 1.3"
+    )
     assert info.value.details["reason"] == "not_changed"
 
 
@@ -420,6 +456,10 @@ def test_a_1_after_a_deletion_needs_the_word_of_the_device(
         return
     with pytest.raises(StateFailedError) as info, change:
         pass
+    assert info.value.message == (
+        "the change back was sent, but the device did not say that it deleted the"
+        " setting: now 1.0, at first it was 1.0 (not set)"
+    )
     assert info.value.details["reason"] == "not_changed"
     assert info.value.details["before_settings"] == {"font_scale": None}
 
@@ -587,8 +627,29 @@ def test_cli_json(capsys, fake_adb):
 @pytest.mark.parametrize(
     "text",
     [
-        *("0.24", "5.1", "9", "0", "-1", "1e0", "nan", "1,3", "large", "", "+1", "1."),
-        *("0.24999999999999999", "5.0000000000000001", "1." + "0" * 31, "\uff11"),
+        *(
+            "0.24",
+            "5.1",
+            "9",
+            "0",
+            "-1",
+            "1e0",
+            "nan",
+            "1,3",
+            "large",
+            "",
+            "+1",
+            "1.",
+            ".85",
+        ),
+        *(
+            "1.",
+            ".85",
+            "0.24999999999999999",
+            "5.0000000000000001",
+            "1." + "0" * 31,
+            "\uff11",
+        ),
     ],
 )
 def test_cli_a_wrong_value_contacts_nothing(capsys, fake_adb, text):

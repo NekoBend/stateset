@@ -258,7 +258,7 @@ The requests are listed in [What font-size reads and sends](commands.md#what-fon
 
 ### Errors of set_font_size()
 
-`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-font-size), and one more at the end of a `with` block: `changed_meanwhile`, with `before` and `before_settings` (before the block) and `after` and `after_settings` (now). There, `before` is always the font size before the block. When it cannot be read there before the change back, the message goes on with `; the font size was not put back`, and `details` also hold `before` and `before_settings`.
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-font-size), and one more at the end of a `with` block: `changed_meanwhile`, with `before` and `before_settings` (before the block) and `after` and `after_settings` (now). A setting with more than 32 characters counts as one that cannot be read. At the end of a block, `before` is always the font size before the block. When it cannot be read there before the change back, the message goes on with `; the font size was not put back`, and `details` also hold `before` and `before_settings`.
 
 `AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the font size may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
 
