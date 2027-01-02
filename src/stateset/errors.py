@@ -8,9 +8,11 @@ from adbwire.errors import AdbwireError
 class StateFailedError(AdbwireError):
     """A state of the device could not be read, or is not the one asked for.
 
-    ``details`` hold ``state``, the name of the state (``"rotation"``), and
-    ``reason``:
+    ``details`` hold ``state``, the name of the state (``"rotation"`` or
+    ``"dark-mode"``), and ``reason``:
 
+    - ``unsupported``: the device's Android does not have the state or the value
+      asked for. Nothing that changes the device was sent.
     - ``unreadable_before``: the present value could not be read. Nothing that
       changes the device was sent.
     - ``changed_meanwhile``: the value to put back was not written, because the

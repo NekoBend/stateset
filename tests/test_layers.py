@@ -11,7 +11,8 @@ outside `stateset.cli` imports stateset's own.
 Every module can be imported first, in a cold import (every package
 unloaded); the command line loads with the other command lines blocked, and the
 modules outside `stateset.cli` load with every command line blocked.
-`stateset.Device` is `uiprobe.Device` plus the app, rotation and vibration mixins. The
+`stateset.Device` is `uiprobe.Device` plus the app, dark mode, rotation and
+vibration mixins. The
 clipboard mixin holds stateset's side of the paste route (the helper and the
 clipboard) and is not part of that class. `apps.py` and `launch.py` re-export
 the names they promise from `uiprobe.device.screen` as the same objects.
@@ -35,7 +36,9 @@ import stateset.launch
 import uiprobe
 import uiprobe.device.screen
 from stateset.apps import _AppsMixin
+from stateset.change import _ChangeMixin
 from stateset.clipboard import _ClipboardSetMixin
+from stateset.darkmode import _DarkModeMixin
 from stateset.rotation import _RotationMixin
 from stateset.vibrate import _VibrateMixin
 from uiprobe.device import Device as _ReadDevice
@@ -74,7 +77,9 @@ LIBRARY = frozenset(
     {
         "stateset",
         "stateset.apps",
+        "stateset.change",
         "stateset.clipboard",
+        "stateset.darkmode",
         "stateset.device",
         "stateset.errors",
         "stateset.launch",
@@ -309,7 +314,9 @@ def test_the_modules_below_the_command_line_load_without_any() -> None:
             importlib.import_module(name)
 
 
-STATE_METHODS = frozenset({"launch", "set_rotation", "stop_app", "vibrate"})
+STATE_METHODS = frozenset(
+    {"launch", "set_dark_mode", "set_rotation", "stop_app", "vibrate"}
+)
 
 
 # The read methods of `uiprobe.Device`, written out: with another one, stateset's
@@ -360,6 +367,7 @@ def test_the_device_is_the_read_device_plus_the_state_mixins() -> None:
     assert device.__bases__ == (
         _ReadDevice,
         _AppsMixin,
+        _DarkModeMixin,
         _RotationMixin,
         _VibrateMixin,
     )
@@ -369,7 +377,7 @@ def test_the_device_is_the_read_device_plus_the_state_mixins() -> None:
     assert public(device) == read | STATE_METHODS
     for name in STATE_METHODS:
         owner = next(cls for cls in device.__mro__ if name in vars(cls))
-        assert owner in (_AppsMixin, _RotationMixin, _VibrateMixin), name
+        assert owner in device.__bases__[1:], name
         assert inspect.isfunction(vars(owner)[name]), name
     for name in read:
         assert vars_of(device, name) is vars_of(_ReadDevice, name), name
@@ -516,7 +524,14 @@ def test_the_mixins_replace_nothing_of_the_read_device() -> None:
     for name in read - {"__init_subclass__"}:
         # On the device itself too; it is made with the same arguments.
         assert vars_of(stateset.Device, name) is vars_of(_ReadDevice, name), name
-    mixins = (_AppsMixin, _RotationMixin, _VibrateMixin, _ClipboardSetMixin)
+    mixins = (
+        _AppsMixin,
+        _ChangeMixin,
+        _DarkModeMixin,
+        _RotationMixin,
+        _VibrateMixin,
+        _ClipboardSetMixin,
+    )
     for mixin in mixins:
         assert not set(vars(mixin)) & read - {"__init_subclass__"}, mixin.__name__
         path = Path(inspect.getfile(mixin))

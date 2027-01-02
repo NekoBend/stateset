@@ -46,12 +46,17 @@ change the API.
 
 ### Added
 
+- `stateset dark-mode` sets the dark mode from Android 10 on: `on`, `off`, `auto`,
+  `schedule` (from Android 11) or `bedtime` (from Android 13).
+- `Device.set_dark_mode()`; used with `with`, it sets the old dark mode again at the
+  end of the block.
 - `stateset rotation` fixes the screen at `portrait`, `landscape`,
   `reverse-portrait` or `reverse-landscape`, or lets it follow the device (`auto`).
 - `Device.set_rotation()`; used with `with`, it puts both rotation settings back at
   the end of the block.
 - `StateFailedError` (`state_failed`, exit code 18), raised when the rotation
-  cannot be read or is not changed as asked.
+  or the dark mode cannot be read or is not changed as asked, or when the device's
+  Android does not have the dark mode asked for.
 
 ### Changed
 

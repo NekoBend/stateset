@@ -1,4 +1,5 @@
-"""The commands of ``stateset``: launch, rotation and vibrate."""
+"""The commands of ``stateset``: dark-mode, launch, rotation and
+vibrate."""
 
 from __future__ import annotations
 
@@ -10,8 +11,10 @@ from datetime import UTC, datetime
 from adbwire._json import dumps
 from adbwire.packagename import check_package
 from stateset.apps import DEFAULT_LAUNCH_TIMEOUT
+from stateset.darkmode import DarkModeChange  # noqa: TC001 (an annotation)
 from stateset.device import Device
 from stateset.launch import MAX_LAUNCH_TIMEOUT
+from stateset.rotation import RotationChange  # noqa: TC001 (an annotation)
 from stateset.vibrate import DEFAULT_VIBRATE_MS
 from uiprobe._clishared import _emit, _single_serial, _UsageError
 
@@ -93,8 +96,10 @@ def _quoted(word: str) -> str:
     return f'"{word}"'
 
 
-def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -> str:
-    """The command that sets `rotation` on the same device, through the same
+def _command_for(
+    args: argparse.Namespace, device: Device, command: str, value: str
+) -> str:
+    """The `command` that sets `value` on the same device, through the same
     server: without these options it could mean another one. ``--adb`` is left
     out: it chooses no device, and a path cannot be quoted alike for each shell."""
     serial = device.serial
@@ -106,7 +111,32 @@ def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -
     words = ["stateset", *chosen, "--adb-server", str(address)]
     if not args.start_server:
         words.append("--no-start-server")
-    return " ".join(_quoted(word) for word in [*words, "rotation", rotation])
+    return " ".join(_quoted(word) for word in [*words, command, value])
+
+
+def _print_change(
+    args: argparse.Namespace,
+    device: Device,
+    command: str,
+    change: RotationChange | DarkModeChange,
+) -> None:
+    """Print what `command` did."""
+    if args.json:
+        payload: dict[str, object] = {
+            "schema": ACTION_SCHEMA,
+            "action": command,
+            "before": change.before,
+            "after": change.after,
+            "changed": change.changed,
+            "device": {"serial": device.serial},
+        }
+        _emit(dumps(payload))
+    elif change.changed:
+        _emit(f"{command}: {change.before} -> {change.after}")
+        way_back = _command_for(args, device, command, change.before)
+        _emit(f"to put it back: {way_back}")
+    else:
+        _emit(f"{command}: {change.after} (no change)")
 
 
 def _cmd_rotation(args: argparse.Namespace) -> int:
@@ -116,22 +146,18 @@ def _cmd_rotation(args: argparse.Namespace) -> int:
         adb=args.adb,
         start_server=args.start_server,
     )
-    change = device.set_rotation(args.rotation)
-    if args.json:
-        payload: dict[str, object] = {
-            "schema": ACTION_SCHEMA,
-            "action": "rotation",
-            "before": change.before,
-            "after": change.after,
-            "changed": change.changed,
-            "device": {"serial": device.serial},
-        }
-        _emit(dumps(payload))
-    elif change.changed:
-        _emit(f"rotation: {change.before} -> {change.after}")
-        _emit(f"to put it back: {_rotation_command(args, device, change.before)}")
-    else:
-        _emit(f"rotation: {change.after} (no change)")
+    _print_change(args, device, "rotation", device.set_rotation(args.rotation))
+    return 0
+
+
+def _cmd_dark_mode(args: argparse.Namespace) -> int:
+    device = Device(
+        _single_serial(args),
+        adb_server=args.adb_server,
+        adb=args.adb,
+        start_server=args.start_server,
+    )
+    _print_change(args, device, "dark-mode", device.set_dark_mode(args.mode))
     return 0
 
 
