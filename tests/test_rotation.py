@@ -6,9 +6,11 @@ command log the fake server received.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shlex
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,6 +24,8 @@ from adbwire.errors import (
 )
 from adbwire.select import IDENTITY_COMMAND
 from stateset import ROTATIONS, Device, RotationChange, StateFailedError, cli
+from stateset.cli import commands
+from tests.adbwire.conftest import split_windows_command_line
 from tests.adbwire.fake_adb_server import Reset
 from tests.fake_device import El, Screen, assert_no_resend_after_drop
 from tests.pin_requests import violations
@@ -330,7 +334,7 @@ def test_an_ignored_write_is_not_changed(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the rotation is not the one asked for: now "
+        "the change was sent, but the settings are not the ones asked for: now "
         f"{described('auto', 1, 0)}, {AT_FIRST}"
     )
     assert info.value.details == {
@@ -350,7 +354,7 @@ def test_a_write_of_which_only_the_first_part_worked(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the rotation is not the one asked for: now "
+        "the change was sent, but the settings are not the ones asked for: now "
         f"{described('auto', 1, 1)}, {AT_FIRST}"
     )
     assert info.value.details == {
@@ -660,7 +664,7 @@ NOTES = {
     ),
     "dropped": MAY_BE_BACK,
     "ignored": (
-        "the change back was sent, but the rotation is not the one asked for:"
+        "the change back was sent, but the settings are not the ones asked for:"
         f" now {described('landscape', 0, 1)}, {AT_FIRST}"
     ),
 }
@@ -835,7 +839,7 @@ def test_a_write_back_of_which_only_the_first_part_ran(fake_adb, fixed, word, re
     ):
         android.first_part_only = True
     assert info.value.message == (
-        "the change back was sent, but the rotation is not the one asked for: now "
+        "the change back was sent, but the settings are not the ones asked for: now "
         f"{described('auto', 1, number)}, at first it was "
         + described("auto", 1, fixed)
     )
@@ -849,6 +853,21 @@ def test_a_write_back_of_which_only_the_first_part_ran(fake_adb, fixed, word, re
         "output": "uiprobe-exit:1",
     }
     assert sent(fake_adb) == [READ, fixed_command(number), READ, READ, restore, READ]
+
+
+@pytest.mark.parametrize(
+    "answer", [b"Deleted 0 rows\nuiprobe-exit:0\n", b"uiprobe-exit:0\n"]
+)
+def test_a_0_without_a_deletion_is_not_put_back(fake_adb, answer):
+    android = make(fake_adb, fixed=None)
+    change = connect(fake_adb).set_rotation("portrait")
+    android.first_part_only = True
+    android.write_reply = answer
+    with pytest.raises(StateFailedError) as info, change:
+        pass
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["after_settings"] == settings(1, 0)
+    assert (android.auto, android.fixed) == (1, 0)
 
 
 def test_a_deleted_setting_that_reads_0_is_back_when_reported(fake_adb):
@@ -985,6 +1004,28 @@ def test_an_error_of_the_pin_watch_is_raised_as_it_is(fake_adb):
     assert_nothing_written_back(fake_adb)
 
 
+@dataclasses.dataclass(frozen=True)
+class FrozenError(Exception):
+    """An exception that refuses a note."""
+
+    text: str
+
+
+def test_an_error_of_the_block_that_takes_no_note_goes_on(fake_adb):
+    android = make(fake_adb)
+    error = FrozenError("from the block")
+
+    def block() -> None:
+        android.fixed = 3
+        raise error
+
+    change = connect(fake_adb).set_rotation("landscape")
+    with pytest.raises(FrozenError) as info, change:
+        block()
+    assert info.value is error
+    assert sent(fake_adb) == [READ, fixed_command(1), READ, READ]
+
+
 def test_an_interrupt_while_putting_back_comes_first(fake_adb):
     raised = KeyboardInterrupt()
     device, change = watched(fake_adb, raised)
@@ -1062,7 +1103,7 @@ def invoke(capsys, fake_adb: FakeAdbServer, *argv: str) -> tuple[int, str, str]:
 def way_back(*options: str) -> str:
     """The line that names the command which puts auto back."""
     words = ["stateset", "-s", SERIAL, *options, "rotation", "auto"]
-    return f"to put it back: {shlex.join(words)}\n"
+    return f"to put it back: {' '.join(words)}\n"
 
 
 def test_cli_text(capsys, fake_adb):
@@ -1087,18 +1128,20 @@ def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tm
     # server is there.
     folder = tmp_path / "my tools"
     folder.mkdir()
-    (folder / "adb").write_text("", encoding="utf-8")
-    (folder / "adb").chmod(0o755)
-    program = str(folder / "adb")
+    windows = sys.platform == "win32"
+    file = folder / ("adb.exe" if windows else "adb")
+    file.write_text("", encoding="utf-8")
+    file.chmod(0o755)
+    program = str(file)
     argv = ("--no-start-server", "--adb", program, "-s", SERIAL)
     code, out, err = invoke(capsys, fake_adb, *argv, "rotation", "landscape")
     assert (code, err) == (0, "")
-    options = ("--adb", program, "--adb-server", fake_adb.address)
+    options = ("--adb", f'"{program}"', "--adb-server", fake_adb.address)
     line = way_back(*options, "--no-start-server")
     assert out == "rotation: auto -> landscape\n" + line
-    assert f" --adb '{program}' " in line
     # The printed command, run as it stands.
-    words = shlex.split(line.removeprefix("to put it back: "))
+    split = split_windows_command_line if windows else shlex.split
+    words = split(line.removeprefix("to put it back: ").strip())
     assert cli.run(words[1:]) == 0
     # auto writes only accelerometer_rotation: the number stays.
     assert (android.auto, android.fixed) == (1, 1)
@@ -1110,6 +1153,49 @@ def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tm
         AUTO_COMMAND,
         READ,
     ]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        SERIAL,
+        "192.0.2.1:5555",
+        "--serial=-x",
+        r"C:\tools\adb.exe",
+        r"C:\Program Files\a&b\adb.exe",
+        "/opt/my tools/adb",
+        "/opt/it's/adb",
+    ],
+)
+def test_a_printed_word_is_the_same_in_every_shell(word):
+    line = commands._quoted(word)
+    assert shlex.split(line) == [word]
+    assert split_windows_command_line(line) == [word]
+    # Outside double quotes, cmd reads & as the end of the command.
+    assert not set("&' \\") & set(re.sub(r'"[^"]*"', "", line))
+
+
+@pytest.mark.parametrize(
+    "word", ["/opt/$HOME/adb", "/opt/a`b", '/opt/a"b', "/opt/a!", "/opt/a\\", r"a\\b"]
+)
+def test_a_printed_word_with_a_sign_of_sh_is_quoted_for_sh(word):
+    line = commands._quoted(word)
+    assert line.startswith("'")
+    assert shlex.split(line) == [word]
+
+
+def test_cli_the_way_back_of_a_serial_that_starts_with_a_hyphen(capsys, fake_adb):
+    serial = "-test-device"
+    RotationAndroid(fake_adb, serial, SCREENS, start="main")
+    code, out, err = invoke(capsys, fake_adb, f"--serial={serial}", "rotation", "auto")
+    assert (code, out, err) == (0, "rotation: auto (no change)\n", "")
+    code, out, err = invoke(
+        capsys, fake_adb, f"--serial={serial}", "rotation", "portrait"
+    )
+    assert (code, err) == (0, "")
+    line = out.splitlines()[1].removeprefix("to put it back: ")
+    assert line.startswith(f"stateset --serial={serial} --adb-server ")
+    assert cli.run(shlex.split(line)[1:]) == 0
 
 
 def test_cli_the_way_back_without_options_names_the_device(
@@ -1155,7 +1241,7 @@ def test_cli_a_failure_has_the_number_of_state_failed(capsys, fake_adb):
     android.write_ignored = True
     code, out, err = invoke(capsys, fake_adb, "rotation", "landscape")
     assert out == ""
-    assert err.startswith("stateset: error: the change was sent, but the rotation")
+    assert err.startswith("stateset: error: the change was sent, but the settings")
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
     assert EXIT_CODES.get("state_failed") == 18
     assert code == 18

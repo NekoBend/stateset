@@ -131,13 +131,13 @@ It exits with 18 (`state_failed`, `details.state` `rotation`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The rotation could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the rotation read after it is not the one asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change did not report success |
+| `not_changed` | The change was sent, and the settings read after it are not the ones asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change did not report success |
 
 - `before` and `after` are one of `portrait`, `landscape`, `reverse-portrait`, `reverse-landscape` and `auto`.
 - `before_settings` and `after_settings` hold `accelerometer_rotation` and `user_rotation` as numbers, `null` when not set.
 - `output` is the start of the reply, without the space around it, cut to 200 characters and escaped. It is missing when the reply is blank. The reply is that of the read, or for `not_changed` that of the change.
 
-Connection and device errors keep their own codes. When the change had been sent by then, the message goes on with `; the rotation may have changed` and what it was at first, and `details` also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `true`. Without `may_have_changed`, the change was not sent.
+Connection and device errors keep their own codes. When it came while or after the change was sent, the message goes on with `; the rotation may have changed` and what it was at first, and `details` also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `true`. Without `may_have_changed`, no change was sent.
 
 ### Limits of rotation
 

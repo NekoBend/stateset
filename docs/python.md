@@ -210,11 +210,11 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 
 ### The end of a with block
 
-- The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; it may then read 0 when the device reported success. Then they are read again.
+- The settings are read, and both are written back as they were before, in one request that is sent once, also when the block raised. A setting that was not set is deleted again; it may then read 0 when the device said that it deleted it. Then they are read again.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
 - The settings are left as they are when either of them is no longer what `set_rotation()` left. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
 - The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both.
-- When the block raised, its own error goes on, and an error of the putting back is added to it as a note. Only a `KeyboardInterrupt` during the putting back comes first.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
 - When `set_rotation()` itself raised, the block is not entered and nothing is put back.
 
@@ -243,7 +243,7 @@ Other errors:
 | `DeviceOfflineError` | The device is offline. |
 | `DeviceUnauthorizedError` | The device has not authorized this computer. |
 
-When the change had been sent by then, the message of one of the last five goes on with `; the rotation may have changed`, or `; the rotation may or may not have been put back` at the end of a `with` block, and what it was at first. `details` then also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `True`. Without `may_have_changed`, the change was not sent.
+When one of the last five came while or after the change was sent, its message goes on with `; the rotation may have changed`, or `; the rotation may or may not have been put back` at the end of a `with` block, and what it was at first. `details` then also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `True`. Without `may_have_changed`, no change was sent.
 
 ### set_rotation() on a pinned device
 

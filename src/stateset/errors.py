@@ -18,8 +18,8 @@ class StateFailedError(AdbwireError):
       changes the device was sent.
     - ``unreadable_after``: the change was sent, and the value could not be read
       after it. The device may have changed.
-    - ``not_changed``: the change was sent, and the value read after it is not
-      the one asked for. A part of it may have changed.
+    - ``not_changed``: the change was sent, and what was read after it is not
+      what was asked for. A part of it may have changed.
 
     ``before`` and ``after`` are the value before and after, in the words of the
     command; one that was not read is missing.

@@ -21,6 +21,14 @@ ACTION_SCHEMA = "uiprobe.action/1"
 _MAX_TIMEOUT_TEXT = 32
 
 
+# A word that needs no quotes in sh, cmd and PowerShell.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_.:=/-]+")
+
+
+# What one of these shells does not take as it is between double quotes.
+_NOT_IN_QUOTES = re.compile(r'["$`!%\n]|\\\\')
+
+
 _TIMEOUT_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
@@ -71,17 +79,37 @@ def _cmd_launch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _option(name: str, long: str, value: str) -> list[str]:
+    """The words that give an option its `value`; one that starts with a hyphen
+    has to stand in one word with the `long` name."""
+    return [f"{long}={value}"] if value.startswith("-") else [name, value]
+
+
+def _quoted(word: str) -> str:
+    """Return `word` as one word of a command line.
+
+    Double quotes are read alike by sh, cmd and PowerShell, unless the word holds
+    one of the characters of `_NOT_IN_QUOTES` or ends with a backslash; such a word
+    is quoted for sh.
+    """
+    if _PLAIN_WORD.fullmatch(word):
+        return word
+    if _NOT_IN_QUOTES.search(word) or word.endswith("\\"):
+        return shlex.quote(word)
+    return f'"{word}"'
+
+
 def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -> str:
     """The command that sets `rotation` on the same device, through the same
     server: without these options it could mean another one."""
-    words = ["stateset", "-s", device.serial]
+    words = ["stateset", *_option("-s", "--serial", device.serial)]
     if args.adb is not None:
-        words += ["--adb", args.adb]
+        words += _option("--adb", "--adb", args.adb)
     if args.adb_server is not None:
-        words += ["--adb-server", args.adb_server]
+        words += _option("--adb-server", "--adb-server", args.adb_server)
     if not args.start_server:
         words.append("--no-start-server")
-    return shlex.join([*words, "rotation", rotation])
+    return " ".join(_quoted(word) for word in [*words, "rotation", rotation])
 
 
 def _cmd_rotation(args: argparse.Namespace) -> int:

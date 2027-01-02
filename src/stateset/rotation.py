@@ -18,6 +18,7 @@ defaults; a device can be configured with them the other way round.
 
 from __future__ import annotations
 
+import contextlib
 import re
 
 # Imported at run time, not only for type checking, so that
@@ -68,6 +69,11 @@ _SIZE_LINE: Final = re.compile(
 
 
 _UNSET: Final = "null"
+
+
+# What ``settings delete`` prints for a setting that was there (seen at API 24,
+# 36 and 37).
+_DELETED: Final = "Deleted 1 rows"
 
 
 class _Settings(NamedTuple):
@@ -192,14 +198,21 @@ def _restore_command(old: _Settings) -> str:
     return " && ".join(commands) + _EXIT_SUFFIX
 
 
-def _is_back(now: _Settings, old: _Settings, *, reported: bool) -> bool:
-    """Whether `now` is `old` after both were written back.
+def _succeeded(answer: str) -> bool:
+    """Whether the reply of a change ends with the exit status 0."""
+    return _lines(answer)[-2:] == [_DONE, ""]
+
+
+def _is_back(now: _Settings, old: _Settings, answer: str) -> bool:
+    """Whether `now` is `old` after both were written back with this `answer`.
 
     A deleted setting can read 0 (API 36). That counts only when the device
-    `reported` success: otherwise the 0 can be one that was written.
+    says that it deleted each one that was not set: otherwise the 0 can be one
+    that was written.
     """
+    deleted = _succeeded(answer) and _lines(answer).count(_DELETED) == old.count(None)
     return all(
-        value == wanted or (wanted is None and value == 0 and reported)
+        value == wanted or (wanted is None and value == 0 and deleted)
         for value, wanted in zip(now, old, strict=True)
     )
 
@@ -287,7 +300,9 @@ class RotationChange:
         try:
             restore()
         except Exception as failure:  # noqa: BLE001 - also one of a caller's pin watch
-            error.add_note(f"putting the rotation back failed: {failure}")
+            # An exception class can refuse the note; its error still goes on.
+            with contextlib.suppress(Exception):
+                error.add_note(f"putting the rotation back failed: {failure}")
 
 
 class _RotationMixin(_StateSetState):
@@ -329,12 +344,12 @@ class _RotationMixin(_StateSetState):
             ValueError: `rotation` is not one of `ROTATIONS`.
             StateFailedError: The rotation could not be read before
                 (``unreadable_before``, nothing sent) or after the change
-                (``unreadable_after``), or is not the one asked for after it
-                (``not_changed``).
-            AdbError: The adb protocol or a command failed. When the change had
-                been sent by then, the message says that the rotation may have
-                changed, and ``details`` hold ``may_have_changed`` True. This
-                holds for the errors below too.
+                (``unreadable_after``), or the settings are not the ones asked for
+                after it (``not_changed``).
+            AdbError: The adb protocol or a command failed. When it came
+                while or after the change was sent, the message says that the
+                rotation may have changed, and ``details`` hold
+                ``may_have_changed`` True. This holds for the errors below too.
             AdbServerUnavailableError: The adb server cannot be reached.
             DeviceNotFoundError: The device is gone, or (pinned) it has to be
                 proven again first.
@@ -349,8 +364,8 @@ class _RotationMixin(_StateSetState):
             return RotationChange(word, word, None)
         wanted = _wanted(word, before)
 
-        def is_set(read: _Read, *, reported: bool) -> bool:
-            del reported  # the settings decide, whatever the command said
+        def is_set(read: _Read, answer: str) -> bool:
+            del answer  # the settings decide, whatever the command said
             # Somebody can have changed the number beside ``auto``: that is no
             # failure here, but it is not overwritten later.
             return read.word == word and (word == AUTO or read.settings == wanted)
@@ -377,7 +392,8 @@ class _RotationMixin(_StateSetState):
 
     def _send_rotation(self, command: str, sent: list[str]) -> str:
         """Send `command` once, as a request that changes the device; it is put
-        into `sent` right before it is written to the connection."""
+        into `sent` right before it is written to the connection, so an error of
+        that writing counts as one that came after it."""
 
         def noting(guard: Callable[[], None]) -> Callable[[], None]:
             def before_send() -> None:
@@ -399,7 +415,7 @@ class _RotationMixin(_StateSetState):
         self,
         command: str,
         before: _Read,
-        is_right: Callable[..., bool],
+        is_right: Callable[[_Read, str], bool],
         *,
         back: bool = False,
     ) -> _Read:
@@ -410,8 +426,7 @@ class _RotationMixin(_StateSetState):
         sent: list[str] = []
         try:
             answer = self._send_rotation(command, sent)
-            reported = _lines(answer)[-2:] == [_DONE, ""]
-            if not reported:
+            if not _succeeded(answer):
                 self._doubt(StateFailedError("the change did not report success"))
             reply = self._rotation_reply()
         except AdbwireError as error:
@@ -427,12 +442,12 @@ class _RotationMixin(_StateSetState):
                 f" at first it was {_described(before)}"
             )
             raise _state_failed("unreadable_after", msg, before=before, output=reply)
-        if not is_right(after, reported=reported):
+        if not is_right(after, answer):
             msg = (
-                f"{name} was sent, but the rotation is not the one asked for:"
+                f"{name} was sent, but the settings are not the ones asked for:"
                 f" now {_described(after)}, at first it was {_described(before)}"
             )
-            output = "" if reported else answer
+            output = "" if _succeeded(answer) else answer
             raise _state_failed(
                 "not_changed", msg, before=before, after=after, output=output
             )
@@ -453,10 +468,12 @@ class _RotationMixin(_StateSetState):
             raise _state_failed("changed_meanwhile", msg, before=before, after=now)
         old = before.settings
 
-        def is_back(read: _Read, *, reported: bool) -> bool:
-            return _is_back(read.settings, old, reported=reported)
-
-        self._change_rotation(_restore_command(old), before, is_back, back=True)
+        self._change_rotation(
+            _restore_command(old),
+            before,
+            lambda read, answer: _is_back(read.settings, old, answer),
+            back=True,
+        )
 
 
 def _not_put_back[E: AdbwireError](error: E, before: _Read) -> E:

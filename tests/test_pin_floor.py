@@ -402,7 +402,7 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
     _fake(fake_adb)
     records = _record_requests(monkeypatch)
     # The write of the rotation goes through `_call`, which is told itself that
-    # it changes the device: (command, changing) of each.
+    # it changes the device: (command, strict and changing) of each.
     written: list[tuple[str, bool]] = []
     send = _RotationMixin._send_rotation.__code__
     original = _PinMixin._call
@@ -410,7 +410,8 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
     def recorded(self, call, **kwargs):
         caller = sys._getframe(1)
         if caller.f_code is send:
-            written.append((caller.f_locals["command"], kwargs["changing"]))
+            changes = kwargs["strict"] and kwargs["changing"]
+            written.append((caller.f_locals["command"], changes))
         return original(self, call, **kwargs)
 
     monkeypatch.setattr(_PinMixin, "_call", recorded)
@@ -435,7 +436,7 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
     assert len(sending[_AppsMixin]) == 4
     assert len(sending[_VibrateMixin]) == 1
     # The change and the putting back.
-    assert [changing for _, changing in written] == [True, True]
+    assert [changes for _, changes in written] == [True, True]
     assert all(command.startswith(SETTINGS) for command, _ in written)
     sending[_RotationMixin] = [command for command, _ in written]
     # Every one of them reached the device.
