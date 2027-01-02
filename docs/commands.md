@@ -112,7 +112,7 @@ Android keeps the rotation in two system settings. With `accelerometer_rotation`
 
    `settings put system accelerometer_rotation 1; echo uiprobe-exit:$?`
 
-4. **Read again** with the request of step 1. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written. The display must be the same as in step 1: the same physical size (the override size when only that is printed), and still upright or still wide.
+4. **Read again** with the request of step 1, one second after the change when it wrote 0 into `user_rotation` ([why](#limits-of-rotation)). The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written. The display must be the same as in step 1: the same physical size (the override size when only that is printed), and still upright or still wide.
 
 The number for a fixed rotation depends on whether the display is wide in its natural position (its width is larger than its height):
 
@@ -147,7 +147,7 @@ Connection and device errors keep their own codes. When it came while or after t
 - Only the first display is meant.
 - A foldable keeps the rotation for each posture (seen on an emulator with Android 17). A change reaches only the present posture, and folding or unfolding applies what holds for the other one. Set the rotation again after folding or unfolding, and put it back in each posture in which you changed it.
 - stateset sees that a device was folded or unfolded by the size of the display, and only when it reads. A device that was folded and unfolded again between two reads is not noticed, and a change sent just then may have reached the other posture.
-- On a foldable, a change sent right after another one can be lost, although exit 0 was right when the settings were read. In one trial on an emulator, `landscape` right after `portrait` ended at `portrait` a moment later; in later trials of the same kind this did not happen again. Android writes `user_rotation` there by itself after some changes, which may be the reason. When it matters, leave a few seconds between two changes and look again.
+- Android can write 0 into `user_rotation` once more by itself, shortly after it was set to 0 or deleted (seen on emulators, with Android 16 and on a foldable with 17, up to about 0.7 seconds later). That overwrites a change sent in between. So stateset waits one second after it has written 0 there or deleted a setting, and reads only then. It cannot do this for 0 that somebody else wrote: when another program did so right before, the change can be lost, although exit 0 was right when the settings were read.
 - Going back to `auto` does not put back the number that `user_rotation` held before.
 - `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
 - It was tried on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.

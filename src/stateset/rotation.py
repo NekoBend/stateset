@@ -64,6 +64,13 @@ _READ_COMMAND: Final = (
 )
 
 
+# Seconds to wait after ``user_rotation`` was set to 0 or a setting was deleted.
+# Android can then write 0 there once more by itself, and that overwrites a change
+# sent in between. Seen on emulators, with Android 16 and on a foldable with 17, up
+# to about 0.7 seconds later.
+_SETTLE: Final = 1.0
+
+
 _DONE: Final = EXIT_MARKER + "0"
 
 
@@ -369,7 +376,9 @@ class _RotationMixin(_StateSetState):
            in ``user_rotation``, then 0 in ``accelerometer_rotation``; for
            ``auto`` only 1 in ``accelerometer_rotation``.
         4. They are read again. The rotation has to be the one asked for and, for a
-           fixed one, both settings the ones written, on the same display.
+           fixed one, both settings the ones written, on the same display. When
+           the number written was 0, this read comes a second later: Android can
+           write 0 once more, which would overwrite a change sent next.
 
         This checks the settings, not the screen: an app that fixes its own
         rotation does not turn, and cars and TVs may ignore the settings. Only
@@ -408,7 +417,12 @@ class _RotationMixin(_StateSetState):
             # failure here, but it is not overwritten later.
             return read.word == word and (word == AUTO or read.settings == wanted)
 
-        after = self._change_rotation(_set_command(wanted), before, is_set)
+        after = self._change_rotation(
+            _set_command(wanted),
+            before,
+            is_set,
+            settle=(wanted == _Settings(0, 0)),
+        )
 
         def restore() -> None:
             self._restore_rotation(before, wanted)
@@ -455,17 +469,24 @@ class _RotationMixin(_StateSetState):
         before: _Read,
         is_right: Callable[[_Read, str], bool],
         *,
+        settle: bool,
         back: bool = False,
     ) -> _Read:
         """Send `command` once and return the rotation read after it, for which
         `is_right` has to hold, on the same display. `before` is the rotation at
-        first; `back` says that the command puts it back."""
+        first; `back` says that the command puts it back.
+
+        `settle` says that Android may write the settings once more after the
+        command (`_SETTLE`); the read then waits until that is over.
+        """
         name = "the change back" if back else "the change"
         sent: list[str] = []
         try:
             answer = self._send_rotation(command, sent)
             if not _succeeded(answer):
                 self._doubt(StateFailedError("the change did not report success"))
+            if settle:
+                self._sleep(_SETTLE)
             reply = self._rotation_reply()
         except AdbwireError as error:
             if sent:
@@ -529,6 +550,7 @@ class _RotationMixin(_StateSetState):
             _restore_command(old),
             before,
             lambda read, answer: _is_back(read.settings, old, answer),
+            settle=old.fixed == 0 or None in old,
             back=True,
         )
 

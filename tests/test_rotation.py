@@ -11,11 +11,14 @@ import json
 import re
 import shlex
 import sys
+import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from adbwire import adb
+from adbwire import state as device_state
 from adbwire.errors import (
     AdbError,
     AdbwireError,
@@ -33,6 +36,8 @@ from tests.rotation_device import READ, RotationAndroid
 from uiprobe._clishared import EXIT_CODES
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.adbwire.fake_adb_server import FakeAdbServer
 
 SERIAL = "emulator-5554"
@@ -109,6 +114,25 @@ def connect(fake_adb: FakeAdbServer) -> Device:
     return Device(adb_server=fake_adb.address)
 
 
+class Waits(list[float]):
+    """The waits that were asked for; `during` runs in each of them."""
+
+    during: Callable[[], object] | None = None
+
+    def sleep(self, seconds: float) -> None:
+        self.append(seconds)
+        if self.during is not None:
+            self.during()
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> Waits:
+    found = Waits()
+    fake_time = SimpleNamespace(monotonic=time.monotonic, sleep=found.sleep)
+    monkeypatch.setattr(device_state, "time", fake_time)
+    return found
+
+
 def sent(fake_adb: FakeAdbServer) -> list[str]:
     """Every command the server received, in order."""
     assert {(serial, kind) for serial, kind, _ in fake_adb.commands} <= {
@@ -120,6 +144,62 @@ def sent(fake_adb: FakeAdbServer) -> list[str]:
 
 def test_the_values_are_these() -> None:
     assert (*WORDS, "auto") == ROTATIONS
+
+
+# --- the wait for Android's own write ---
+
+
+@pytest.mark.parametrize(
+    ("rotation", "display", "expected"),
+    [
+        ("portrait", UPRIGHT, [1.0]),
+        ("landscape", UPRIGHT, []),
+        ("reverse-portrait", UPRIGHT, []),
+        ("landscape", WIDE, [1.0]),
+        ("portrait", WIDE, []),
+    ],
+)
+def test_it_waits_after_the_number_zero(fake_adb, waits, rotation, display, expected):
+    make(fake_adb, display=display)
+    connect(fake_adb).set_rotation(rotation)
+    assert waits == expected
+
+
+def test_auto_does_not_wait(fake_adb, waits):
+    make(fake_adb, auto=0, fixed=0)
+    connect(fake_adb).set_rotation("auto")
+    assert waits == []
+
+
+@pytest.mark.parametrize(
+    ("auto", "fixed", "expected"),
+    [(1, 0, [1.0]), (1, None, [1.0]), (None, 2, [1.0]), (1, 2, [])],
+)
+def test_putting_back_waits_after_zero_and_a_deletion(
+    fake_adb, waits, auto, fixed, expected
+):
+    make(fake_adb, auto=auto, fixed=fixed)
+    with connect(fake_adb).set_rotation("landscape"):
+        assert waits == []
+    assert waits == expected
+
+
+def test_the_wait_is_between_the_change_and_the_read(fake_adb, waits):
+    make(fake_adb)
+    waits.during = lambda: waits.append(len(sent(fake_adb)))
+    connect(fake_adb).set_rotation("portrait")
+    assert waits == [1.0, 2]
+    assert sent(fake_adb) == [READ, fixed_command(0), READ]
+
+
+def test_no_change_and_a_change_that_was_lost_do_not_wait(fake_adb, waits):
+    android = make(fake_adb, auto=0, fixed=0)
+    connect(fake_adb).set_rotation("portrait")
+    android.fixed = 1
+    android.drop_write = True
+    with pytest.raises(AdbError):
+        connect(fake_adb).set_rotation("portrait")
+    assert waits == []
 
 
 # --- each value ---
