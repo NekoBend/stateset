@@ -1,9 +1,281 @@
 # stateset from Python
 
-`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app and the vibration; it is created with the same arguments. It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
+`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app and the vibration.
 
-`Device.vibrate(ms=500)` makes the device vibrate once and returns a `stateset.VibrateResult` (`api_level`, the level the device named in the request, and `command`, the vibrate command that ran, without its exit status marker, such as `cmd vibrator_manager synced -B -d uiprobe oneshot 500`); it is `stateset vibrate` (see [Making the device vibrate](commands.md#making-the-device-vibrate)), a device send of its own kind, not input to the screen. `ms` is an int from 1 to `stateset.MAX_VIBRATE_MS` (5000; default `stateset.DEFAULT_VIBRATE_MS`, 500); another type, a bool included, raises `TypeError` and a value outside the range `ValueError`, before the adb server is contacted. It sends one shell request, once, never resent, in which the device reads its own API level and runs at most one vibrate command chosen by it, followed by `echo uiprobe-exit:$?`: `cmd vibrator vibrate MS com.android.shell` on API 26 to 30 (the service uses this argument as the package name for its app-op check, so it is the shell's own package name; API 26 to 28 accept at most 200 ms, so there the default is refused and `ms` must be 200 or less, as read on API 26 and 28 emulators and, for API 27, from the Android source), `cmd vibrator_manager synced -d uiprobe oneshot MS` on API 31 and 32, and `cmd vibrator_manager synced -B -d uiprobe oneshot MS` on API 33 to 999. The level is used only when `getprop` exits with 0 and its output ends in a line feed; it is then read exactly as the text `getprop` printed, less that one line feed (command substitution drops NUL bytes), and must be a number from 0 to 999 without leading zeros; a level read earlier with `api_level()` is not used. Below `stateset.MIN_VIBRATE_API` (26), or for any other value, no vibrate command runs and it raises `InputFailedError` with `details` `reason` `unsupported_api_level` (with `api_level`) or `api_level_unknown`; nor does one run on API 26 to 28 when `ms` is over 200, which raises `InputFailedError` with `reason` `duration_over_limit`, `api_level` and `max_duration_ms` (200); a reply that is not exactly the two complete lines `uiprobe-api:LEVEL` and `uiprobe-exit:0` (a vibrate command that does not report success, output without the request's shape, an empty line, or a reply cut before its last line feed) raises `InputFailedError` with `command` `vibrate`, `duration_ms`, `api_level` only when the reply starts with the line of a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less), `output` only when there is text that is not blank, and the `reason` of an input failure: `exit_status` only when the last line is `uiprobe-exit:N` with N from 1 to 255 written without leading zeros, and `unexpected_output`, with only the reply's start in `output` (when that start is not blank) and no `api_level`, for a reply over 65536 characters; a reply over 64 MiB (67108864 bytes) is refused first by adb's transport with `AdbError` (exit 10). A reply cut by an orderly end of the connection is judged by what arrived and mostly raises `InputFailedError` too, so that error does not prove that the device completed the request ([Making the device vibrate](commands.md#making-the-device-vibrate) has the details); a connection error that adb reports raises `AdbError`. It never requests force (`-f`); the device's settings and policy can suppress the vibration, so a return does not prove that the device vibrated; on API 31 to 33 and early API 34 the device's vibrator service often ignores the request because the shell counts as a background process, while on API 35 and later, and API 34 from QPR2, it accepts it (see [Making the device vibrate](commands.md#making-the-device-vibrate)). The request is held to the rule of an input, a request that changes the device: on a pinned `Device` it goes out only on the proven transport.
+- It is created with the same arguments as `uiprobe.Device`.
+- It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
 
-`Device.launch(package, *, restart=False, timeout=10.0)` starts an app and returns `None` once it is in front. `package` must be a `str` (`TypeError` otherwise; a subclass is used as a plain `str` with the same text) that follows the Android package rule (`ValueError` otherwise; see [Launching an app](commands.md#launching-an-app)), `restart` a bool, and `timeout` a number of seconds from 0 to 600 (a bool is not a number; the value checked and used is the one the base `int` or `float` type gives); all are checked before the adb server is contacted. The previous version started apps with `monkey -p PACKAGE -c android.intent.category.LAUNCHER 1`, which turned the device's auto-rotate setting on (`accelerometer_rotation` 0 to 1; seen on API 24 and API 36 emulators and a Samsung API 36 phone); `am start` does not change it (on an API 36 emulator no setting value changed across `launch`, `launch --restart` and a short crawl), and `monkey` is never sent. First, before every start, it reads the launcher activity with the same command as `Device.launcher_activity(package)`: `cmd package resolve-activity --brief -c android.intent.category.LAUNCHER PACKAGE; echo uiprobe-exit:$?`, a read. The output must be zero or more lines like `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true`, then exactly one line `PACKAGE/CLASS` of exactly that package (the class made of dot-separated parts of ASCII letters, digits, `_` and `$`; it may start with `.`, at most 255 characters), then `uiprobe-exit:0` last (empty lines and one carriage return at each line end are ignored); anything else (`No activity found`, another exit status, output cut short, another package, more lines) raises `LaunchFailedError` with reason `launcher_unreadable`, and nothing that changes the device is sent. On a pinned device this read follows the rule of a request that changes the device: it goes out only while the device needs no new proof (else `DeviceNotFoundError` with `pin_not_proven`, nothing sent), and when anything happens to the pin during it (`pin_epoch` moves), nothing more is sent (`pin_not_proven`). `launcher_activity` alone is an ordinary read. With `restart=True` it then sends `am force-stop --user current PACKAGE; echo uiprobe-exit:$?`, which stops the app (unsaved state in the app is lost; nothing checks that it is still stopped when the start goes out, and which screen it then shows is up to it and to Android); it must print the line `uiprobe-exit:0` with its line feed (a carriage return before the line feed is allowed) as the last line that is not empty and nothing else (empty lines are ignored; a status that is not 0 to 255, or a marker line cut before its line feed, is a failure), or the start is not sent; it then reads the launcher activity again and starts that second read (the launcher can change while the app stops), and when the second read fails it sends no start and raises `LaunchFailedError` (`launcher_unreadable`) with `force_stopped` `True` (stopped, not started); any other error of that read (a device error such as a timeout) is raised with `force_stopped` `True` added to its `details`, and so is the `DeviceNotFoundError` of a start that was not sent because the pinned device has to be proven again (`pin_not_proven`) or because its pin failed (`device_changed`: another device has its transport number, for example). It then sends `am start -W --user current -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n PACKAGE/CLASS; echo uiprobe-exit:$?` once, never resent, and requires (after one CR at each line end is cut, empty lines ignored): no control character and no line starting with `Error` (API 24 prints its errors with exit status 0), `uiprobe-exit:0` last, exactly one `Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=PACKAGE/CLASS }` naming the component sent (short or full spelling), exactly one `Status: ok`, exactly one `Activity: PACKAGE/CLASS` of the same package (the class may differ from the one started), and besides only, each at most once, one of the two captured `Warning:` lines, `LaunchState:`, `ThisTime:`, `TotalTime:`, `WaitTime:` and `Complete` in their captured shapes ([Launching an app](commands.md#launching-an-app) lists them). The reply of `-W` may stay silent for `timeout` seconds (at least `stateset.START_MIN_WAIT`, 1 second). Then it reads `device.foreground()` about every 0.5 seconds, at least once, until it equals `package`; no read starts after `timeout` seconds, which bounds when the last read may start, not the whole wait (a read that started in time still counts, and a pause can end late). A reply whose `Activity:` line names another app is waited on in the same way: the launch succeeds when the app comes to the front in time. On a device that is not pinned (as `stateset launch` uses), each request selects the device by its serial; no request of a launch starts an adb server (it uses only the server that is there; `AdbServerUnavailableError` with `start_skipped` `in_launch` when it is gone), and after its first request a request that fails ends the launch at once, so nothing more is sent: with the error of that request, or, when a read of the app in front swallowed it, with `AdbError` whose `reason` is `launch_interrupted`; on a pinned device the latter also counts an identity read that failed (a device error) or gave a reply that cannot be read while a wait proves a renumbered transport again (the wait itself goes on and may still prove the device; an identity that was read and differs ends the pin at once, as before), so such a launch fails even when the app came to the front, also when that read was its last (the reads of that wait were already sent; nothing that changes the device follows); accepted limit: if the device behind the serial is replaced between the launcher read and the start, the start uses the component read just before (it fails, or opens that component of the same package on the new device). A pinned device keeps its pin's rule. A launch that cannot be confirmed raises `LaunchFailedError` (`launch_failed`, exit code 15), whose `details` hold `package` and `reason`: `launcher_unreadable` (plus `output`, the first line that is not blank, stripped, cut to 200 characters and escaped; nothing was sent, or, with `force_stopped` `True`, the app was force-stopped and not started), `stop_failed` (plus `exit_status` or `output` when known; the start was not sent), `start_failed` (an `Error` line or a non-zero status, plus `output` and `exit_status` when not 0), `other_activity` (a reply that is a success in every other way names an activity of another app, or of the system owner `android` such as its chooser `android/com.android.internal.app.ResolverActivity`, and the app was still not in front after the wait; plus `output` and `activity`, escaped), `unexpected_output` (plus `output`, the line at fault or else the first line that is not blank, cut to 200 characters and escaped), `start_timeout` (the reply did not come; plus `timeout`, the silence allowed; whether the app started is unknown) or `not_in_front` (plus `foreground` and `timeout`); after `start_failed`, `other_activity`, `unexpected_output`, `start_timeout` and `not_in_front` the app may still have started. Other device errors propagate unchanged, apart from that `force_stopped` detail.
+| Method | What it does |
+| --- | --- |
+| [`launch`](#starting-an-app-launch) | Starts an app and returns once it is in front. |
+| [`stop_app`](#stopping-an-app-stop_app) | Stops an app. |
+| [`vibrate`](#making-the-device-vibrate-vibrate) | Makes the device vibrate once. |
 
-`Device.stop_app(package)` stops an app and returns `None`. It sends `am force-stop --user current PACKAGE; echo uiprobe-exit:$?` once, never resent: the first half of `launch(package, restart=True)`, for a caller that decides between the stop and the start. `package` follows the rule of `launch`, checked before the adb server is contacted. No launcher activity is read, so it also stops an app that has none, and a package that is not installed or not running is no error of its own: what counts is the reply. (On API 24 and API 36 emulators `am force-stop` printed nothing for such a package; that was measured before `--user current` was added.) The app loses any state it has not saved. When the device does not report exit status 0 with no other output, it raises `LaunchFailedError` with `details` `package`, `reason` `stop_failed`, and `exit_status` or `output` when known; the app may have been stopped all the same. On a pinned device it goes out only while the device is proven. There is no command for it.
+## Starting an app: launch()
+
+```python
+Device.launch(package, *, restart=False, timeout=10.0)
+```
+
+Starts an app and returns `None` once it is in front.
+
+### Arguments of launch()
+
+All arguments are checked before the adb server is contacted.
+
+- `package`:
+  - It must be a `str` (`TypeError` otherwise). A subclass is used as a plain `str` with the same text.
+  - It must follow the Android package rule (`ValueError` otherwise; see [Launching an app](commands.md#launching-an-app)).
+- `restart`: a bool (`TypeError` otherwise).
+- `timeout`: a number of seconds from 0 to 600.
+  - Another type, a bool included, raises `TypeError`; a value outside the range raises `ValueError`.
+  - The value checked and used is the one the base `int` or `float` type gives.
+
+### Why launch() does not use monkey
+
+- The previous version started apps with `monkey -p PACKAGE -c android.intent.category.LAUNCHER 1`.
+- That command turned the device's auto-rotate setting on (`accelerometer_rotation` 0 to 1; seen on API 24 and API 36 emulators and a Samsung API 36 phone).
+- `am start` does not change it: on an API 36 emulator no setting value changed across `launch`, `launch --restart` and a short crawl.
+- `monkey` is never sent.
+
+### What launch() sends, step by step
+
+1. **Read the launcher activity.** This comes first, before every start. It is the same command as `Device.launcher_activity(package)` uses, and it is a read:
+
+   ```sh
+   cmd package resolve-activity --brief -c android.intent.category.LAUNCHER PACKAGE; echo uiprobe-exit:$?
+   ```
+
+   The output must be, in this order (empty lines and one carriage return at each line end are ignored):
+
+   - zero or more lines like `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true`;
+   - then exactly one line `PACKAGE/CLASS` of exactly that package. The class is made of dot-separated parts of ASCII letters, digits, `_` and `$`; it may start with `.`, at most 255 characters;
+   - then `uiprobe-exit:0` last.
+
+   Anything else (`No activity found`, another exit status, output cut short, another package, more lines) raises `LaunchFailedError` with reason `launcher_unreadable`, and nothing that changes the device is sent.
+
+2. **Stop the app (only with `restart=True`).**
+
+   ```sh
+   am force-stop --user current PACKAGE; echo uiprobe-exit:$?
+   ```
+
+   - This stops the app. Unsaved state in the app is lost.
+   - Nothing checks that it is still stopped when the start goes out. Which screen it then shows is up to it and to Android.
+   - The command must print the line `uiprobe-exit:0` with its line feed (a carriage return before the line feed is allowed) as the last line that is not empty, and nothing else. Empty lines are ignored.
+   - Otherwise the start is not sent. A status that is not 0 to 255, or a marker line cut before its line feed, is a failure.
+
+3. **Read the launcher activity again (only with `restart=True`).** The launcher can change while the app stops. The start uses this second read.
+
+   - When the second read fails, no start is sent and it raises `LaunchFailedError` (`launcher_unreadable`) with `force_stopped` `True` (stopped, not started).
+   - Any other error of that read (a device error such as a timeout) is raised with `force_stopped` `True` added to its `details`.
+   - So is the `DeviceNotFoundError` of a start that was not sent because the pinned device has to be proven again (`pin_not_proven`) or because its pin failed (`device_changed`: another device has its transport number, for example).
+
+4. **Start the app.** This command is sent once, never resent:
+
+   ```sh
+   am start -W --user current -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n PACKAGE/CLASS; echo uiprobe-exit:$?
+   ```
+
+   The reply of `-W` may stay silent for `timeout` seconds (at least `stateset.START_MIN_WAIT`, 1 second). What the reply must hold is listed under [What counts as success for launch()](#what-counts-as-success-for-launch).
+
+5. **Wait for the app to come to the front.**
+
+   - It reads `device.foreground()` about every 0.5 seconds, at least once, until it equals `package`.
+   - No read starts after `timeout` seconds. This bounds when the last read may start, not the whole wait: a read that started in time still counts, and a pause can end late.
+
+### What counts as success for launch()
+
+The reply to `am start` is checked after one CR at each line end is cut, with empty lines ignored. It requires:
+
+- no control character;
+- no line starting with `Error` (API 24 prints its errors with exit status 0);
+- `uiprobe-exit:0` last;
+- exactly one `Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=PACKAGE/CLASS }` naming the component sent (short or full spelling);
+- exactly one `Status: ok`;
+- exactly one `Activity: PACKAGE/CLASS` of the same package (the class may differ from the one started);
+- and besides these only, each at most once: one of the two captured `Warning:` lines, `LaunchState:`, `ThisTime:`, `TotalTime:`, `WaitTime:` and `Complete`, in their captured shapes ([Launching an app](commands.md#launching-an-app) lists them).
+
+A reply whose `Activity:` line names another app is waited on in the same way (step 5): the launch succeeds when the app comes to the front in time.
+
+### Errors of launch()
+
+A launch that cannot be confirmed raises `LaunchFailedError` (`launch_failed`, exit code 15). Its `details` hold `package` and `reason`:
+
+| reason | when | extra details |
+| --- | --- | --- |
+| `launcher_unreadable` | The launcher activity cannot be read. Nothing was sent, or, with `force_stopped` `True`, the app was force-stopped and not started. | `output`: the first line that is not blank, stripped, cut to 200 characters and escaped. `force_stopped`. |
+| `stop_failed` | The stop did not succeed. The start was not sent. | `exit_status` or `output` when known. |
+| `start_failed` | An `Error` line or a non-zero status. The app may still have started. | `output`; `exit_status` when not 0. |
+| `other_activity` | A reply that is a success in every other way names an activity of another app, or of the system owner `android` such as its chooser `android/com.android.internal.app.ResolverActivity`, and the app was still not in front after the wait. The app may still have started. | `output`; `activity`, escaped. |
+| `unexpected_output` | The reply is not as required. The app may still have started. | `output`: the line at fault or else the first line that is not blank, cut to 200 characters and escaped. |
+| `start_timeout` | The reply did not come. Whether the app started is unknown; it may still have started. | `timeout`: the silence allowed. |
+| `not_in_front` | The app did not come to the front in time. The app may still have started. | `foreground` and `timeout`. |
+
+Other errors:
+
+| error | when |
+| --- | --- |
+| `TypeError` | `package` is not a `str`, `restart` is not a bool, or `timeout` is not a number. |
+| `ValueError` | `package` does not follow the Android package rule, or `timeout` is outside 0 to 600. |
+| `AdbServerUnavailableError` with `start_skipped` `in_launch` | The adb server is gone. |
+| `AdbError` with `reason` `launch_interrupted` | A read of the app in front swallowed the error of a failed request (see below). |
+| `DeviceNotFoundError` with `pin_not_proven` or `device_changed` | Pinned device only (see step 3 and below). |
+
+Other device errors propagate unchanged, apart from the `force_stopped` detail of step 3.
+
+### Requests and failures during launch()
+
+- On a device that is not pinned (as `stateset launch` uses), each request selects the device by its serial.
+- No request of a launch starts an adb server. It uses only the server that is there (`AdbServerUnavailableError` with `start_skipped` `in_launch` when it is gone).
+- After its first request, a request that fails ends the launch at once, so nothing more is sent. It ends with the error of that request, or, when a read of the app in front swallowed it, with `AdbError` whose `reason` is `launch_interrupted`.
+
+### launch() on a pinned device
+
+A pinned device keeps its pin's rule.
+
+- The launcher read of step 1 follows the rule of a request that changes the device:
+  - It goes out only while the device needs no new proof (else `DeviceNotFoundError` with `pin_not_proven`, nothing sent).
+  - When anything happens to the pin during it (`pin_epoch` moves), nothing more is sent (`pin_not_proven`).
+- `launcher_activity` alone is an ordinary read.
+- `launch_interrupted` also counts an identity read that failed (a device error) or gave a reply that cannot be read while a wait proves a renumbered transport again:
+  - The wait itself goes on and may still prove the device.
+  - An identity that was read and differs ends the pin at once, as before.
+  - So such a launch fails even when the app came to the front, also when that read was its last. The reads of that wait were already sent; nothing that changes the device follows.
+
+### Limits of launch()
+
+- Accepted limit: if the device behind the serial is replaced between the launcher read and the start, the start uses the component read just before. It fails, or opens that component of the same package on the new device.
+
+## Stopping an app: stop_app()
+
+```python
+Device.stop_app(package)
+```
+
+Stops an app and returns `None`. It is the first half of `launch(package, restart=True)`, for a caller that decides between the stop and the start. There is no command for it.
+
+### Arguments of stop_app()
+
+- `package` follows the rule of `launch`. It is checked before the adb server is contacted.
+
+### What stop_app() sends
+
+1. This command is sent once, never resent:
+
+   ```sh
+   am force-stop --user current PACKAGE; echo uiprobe-exit:$?
+   ```
+
+No launcher activity is read, so it also stops an app that has none.
+
+### What counts as success for stop_app()
+
+- The device must report exit status 0 with no other output.
+- What counts is the reply: a package that is not installed or not running is no error of its own. (On API 24 and API 36 emulators `am force-stop` printed nothing for such a package; that was measured before `--user current` was added.)
+
+### Errors of stop_app()
+
+| reason | when | extra details |
+| --- | --- | --- |
+| `stop_failed` (`LaunchFailedError`) | The device does not report exit status 0 with no other output. The app may have been stopped all the same. | `package`; `exit_status` or `output` when known. |
+
+### stop_app() on a pinned device
+
+It goes out only while the device is proven.
+
+### Limits of stop_app()
+
+- The app loses any state it has not saved.
+
+## Making the device vibrate: vibrate()
+
+```python
+Device.vibrate(ms=500)
+```
+
+Makes the device vibrate once and returns a `stateset.VibrateResult`:
+
+- `api_level`: the level the device named in the request.
+- `command`: the vibrate command that ran, without its exit status marker, such as `cmd vibrator_manager synced -B -d uiprobe oneshot 500`.
+
+It is `stateset vibrate` (see [Making the device vibrate](commands.md#making-the-device-vibrate)), a device send of its own kind, not input to the screen.
+
+### Arguments of vibrate()
+
+- `ms` is an int from 1 to `stateset.MAX_VIBRATE_MS` (5000; default `stateset.DEFAULT_VIBRATE_MS`, 500).
+- Another type, a bool included, raises `TypeError`, and a value outside the range raises `ValueError`, before the adb server is contacted.
+
+### What vibrate() sends, step by step
+
+It sends one shell request, once, never resent. In that request:
+
+1. The device reads its own API level with `getprop`.
+   - The level is used only when `getprop` exits with 0 and its output ends in a line feed.
+   - It is then read exactly as the text `getprop` printed, less that one line feed (command substitution drops NUL bytes).
+   - It must be a number from 0 to 999 without leading zeros.
+   - A level read earlier with `api_level()` is not used.
+2. The device runs at most one vibrate command, chosen by that level:
+
+   | API level | command |
+   | --- | --- |
+   | 26 to 30 | `cmd vibrator vibrate MS com.android.shell` |
+   | 31 and 32 | `cmd vibrator_manager synced -d uiprobe oneshot MS` |
+   | 33 to 999 | `cmd vibrator_manager synced -B -d uiprobe oneshot MS` |
+
+   On API 26 to 30 the service uses the argument `com.android.shell` as the package name for its app-op check, so it is the shell's own package name.
+3. The command is followed by `echo uiprobe-exit:$?`.
+
+### What counts as success for vibrate()
+
+The reply must be exactly the two complete lines `uiprobe-api:LEVEL` and `uiprobe-exit:0`.
+
+Anything else is a failure: a vibrate command that does not report success, output without the request's shape, an empty line, or a reply cut before its last line feed.
+
+### Errors of vibrate()
+
+`InputFailedError` when no vibrate command runs:
+
+| reason | when | extra details |
+| --- | --- | --- |
+| `unsupported_api_level` | The level is below `stateset.MIN_VIBRATE_API` (26). | `api_level` |
+| `api_level_unknown` | The level is any other value that cannot be used (see step 1). | - |
+| `duration_over_limit` | API 26 to 28 and `ms` is over 200. | `api_level`, `max_duration_ms` (200) |
+
+A reply that does not count as success raises `InputFailedError` with these `details`:
+
+- `command` `vibrate`;
+- `duration_ms`;
+- `api_level`, only when the reply starts with the line of a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less);
+- `output`, only when there is text that is not blank;
+- the `reason` of an input failure:
+
+| reason | when | extra details |
+| --- | --- | --- |
+| `exit_status` | Only when the last line is `uiprobe-exit:N` with N from 1 to 255 written without leading zeros. | `exit_status`, the N |
+| `no_exit_status` | Nothing followed the level line, or the reply was cut before its last line feed. | - |
+| `unexpected_output` | Any other reply that does not count as success, and every reply over 65536 characters. | For a reply over 65536 characters: only the reply's start in `output` (when that start is not blank) and no `api_level`. |
+
+[Making the device vibrate](commands.md#making-the-device-vibrate) has more on each of them.
+
+Other errors:
+
+| error | when |
+| --- | --- |
+| `TypeError` | `ms` is not an int (a bool included). |
+| `ValueError` | `ms` is outside the range. |
+| `AdbError` (exit 10) | A reply over 64 MiB (67108864 bytes), refused first by adb's transport. |
+| `AdbError` | A connection error that adb reports. |
+
+A reply cut by an orderly end of the connection is judged by what arrived and mostly raises `InputFailedError` too. So that error does not prove that the device completed the request ([Making the device vibrate](commands.md#making-the-device-vibrate) has the details).
+
+### vibrate() on a pinned device
+
+The request is held to the rule of an input, a request that changes the device: on a pinned `Device` it goes out only on the proven transport.
+
+### Limits of vibrate()
+
+- API 26 to 28 accept at most 200 ms, so there the default is refused and `ms` must be 200 or less. This was read on API 26 and 28 emulators and, for API 27, from the Android source.
+- It never requests force (`-f`).
+- The device's settings and policy can suppress the vibration, so a return does not prove that the device vibrated.
+- On API 31 to 33 and early API 34 the device's vibrator service often ignores the request because the shell counts as a background process. On API 35 and later, and API 34 from QPR2, it accepts it (see [Making the device vibrate](commands.md#making-the-device-vibrate)).
