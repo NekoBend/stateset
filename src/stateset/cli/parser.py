@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 import stateset
 from stateset.darkmode import DARK_MODES
+from stateset.fontsize import MAX_FONT_SIZE, MIN_FONT_SIZE, _parse_font_size
 from stateset.rotation import ROTATIONS
 from stateset.vibrate import DEFAULT_VIBRATE_MS, MAX_VIBRATE_MS
 from uiprobe._clishared import _add_common_options, _new_parser, _Parser, _UsageError
@@ -49,6 +50,52 @@ def _add_dark_mode_parser(add_parser: Callable[..., _Parser]) -> None:
         choices=DARK_MODES,
         help=f"one of {', '.join(DARK_MODES)}",
     )
+
+
+def _add_font_size_parser(add_parser: Callable[..., _Parser]) -> None:
+    font_size = add_parser(
+        "font-size",
+        allow_abbrev=False,
+        help="set the font size of the device",
+        description=(
+            "Set the font size of the device as a factor to the normal size, 1.0."
+            " stateset reads the setting font_scale, sends the change once with"
+            " settings put system, and reads the setting again a second later,"
+            " because Android writes it once more by itself. When it is already"
+            " the one asked for, it sends no change. It stays until somebody"
+            " changes it; after a change the text output names the command that"
+            " puts it back. Android also saves the present list of languages in"
+            " system_locales; the language stays. Exit 18 (state_failed) when the"
+            " setting cannot be read before the change (nothing is changed then)"
+            " or after it, or when it is not the one asked for after it. Exit 0"
+            " means that the setting read is the one asked for, not that each text"
+            " has that size: an app can choose its own, and from Android 14 on"
+            " large text grows less than small text."
+        ),
+    )
+    _add_common_options(font_size, in_command=True)
+    font_size.add_argument(
+        "size",
+        metavar="SIZE",
+        type=_font_size,
+        help=(
+            f"a plain decimal number from {MIN_FONT_SIZE} to {MAX_FONT_SIZE};"
+            " 1.0 is the normal size"
+        ),
+    )
+
+
+def _font_size(text: str) -> float:
+    """Check ``SIZE`` of ``font-size`` as it is read."""
+    size = _parse_font_size(text)
+    if size is None:
+        shown = repr(text[:40]) + ("..." if len(text) > 40 else "")
+        msg = (
+            f"SIZE needs a plain decimal number from {MIN_FONT_SIZE} to"
+            f" {MAX_FONT_SIZE}, not {shown}"
+        )
+        raise _UsageError(msg)
+    return size
 
 
 def _add_launch_parser(add_parser: Callable[..., _Parser]) -> None:
@@ -186,11 +233,12 @@ def _vibrate_ms(text: str) -> int:
 
 
 def _build_parser() -> _Parser:
-    """Return the parser of the `stateset` program: ``dark-mode``, ``launch``,
-    ``rotation`` and ``vibrate``."""
+    """Return the parser of the `stateset` program: ``dark-mode``,
+    ``font-size``, ``launch``, ``rotation`` and ``vibrate``."""
     parser = _new_parser(PROGRAM, stateset.__version__)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     _add_dark_mode_parser(commands.add_parser)
+    _add_font_size_parser(commands.add_parser)
     _add_launch_parser(commands.add_parser)
     _add_rotation_parser(commands.add_parser)
     _add_vibrate_parser(commands.add_parser)

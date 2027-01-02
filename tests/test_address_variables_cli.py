@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 COMMANDS = (
     ["dark-mode", "on"],
+    ["font-size", "1.3"],
     ["launch", "com.example.shop"],
     ["launch", "--restart", "com.example.shop"],
     ["rotation", "landscape"],

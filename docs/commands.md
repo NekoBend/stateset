@@ -1,6 +1,6 @@
 # stateset commands
 
-`stateset` changes the state of the device: `launch` starts an app, `dark-mode` sets the dark mode, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
+`stateset` changes the state of the device: `launch` starts an app, `dark-mode` sets the dark mode, `font-size` sets the font size, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
 
 ## Launching an app
 
@@ -138,6 +138,66 @@ Connection and device errors keep their own codes. When one came while or after 
 - Cars are not meant: Android may not keep the setting there.
 - When another device takes over the serial while the command runs, for example another emulator on the same port, stateset notices it only by another API level.
 - It was tried on emulators (Android 16 and 17, and the refusal on 7.0), not on a phone. What holds for Android 10 to 15 was read from Android's source.
+
+## Setting the font size
+
+`stateset font-size SIZE` sets the font size of the selected device. `SIZE` is the factor to the normal size: a plain decimal number from 0.25 to 5.0, the range that Android takes. `1.0` is the normal size. Anything else is a usage error (exit 2) before the adb server is contacted:
+
+```console
+$ stateset -s emulator-5554 font-size 1.3
+font-size: 1.0 -> 1.3
+to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 font-size 1.0
+$ stateset -s emulator-5554 font-size 1.3
+font-size: 1.3 (no change)
+$ stateset -s emulator-5554 font-size 9
+stateset: error: SIZE needs a plain decimal number from 0.25 to 5.0, not '9'
+```
+
+Android's own Settings app offers less: 0.85 to 1.3 on Android 7.0 and 10, 0.85 to 2.0 from Android 14. Very large or small values can make the device hard to use; the printed command puts the old one back.
+
+The font size stays until somebody changes it. The command that puts it back is built as for [`rotation`](#setting-the-rotation).
+
+With `--json` the result is `{"schema": "uiprobe.action/1", "action": "font-size", "before": 1.0, "after": 1.3, "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are numbers. `changed` is `false` when the device already had the size asked for.
+
+### What font-size reads and sends
+
+1. **Read** the setting:
+
+   `settings get system font_scale; echo uiprobe-exit:$?`
+
+   It must print one plain decimal number from 0.25 to 5.0, or `null` (not set, which Android takes as 1.0), with exit status 0. Anything else stops here, and nothing that changes the device is sent.
+
+2. **Compare.** When the font size is already the one asked for, no change is sent. Android keeps about seven digits, so sizes that differ only beyond them count as the same.
+3. **Change**, in one request that is sent once and never resent:
+
+   `settings put system font_scale SIZE; echo uiprobe-exit:$?`
+
+4. **Read again** with the request of step 1, one second later. The font size must be the one asked for.
+
+When Android has applied a new font size, it writes the setting once more by itself. That would overwrite a change sent in between, so stateset waits the second of step 4.
+
+### Errors of font-size
+
+It exits with 18 (`state_failed`, `details.state` `font-size`) in these cases:
+
+| `details.reason` | Meaning | Extra details |
+| --- | --- | --- |
+| `unreadable_before` | The font size could not be read. Nothing that changes the device was sent. | `output` |
+| `unreadable_after` | The change was sent, and the font size could not be read after it. The device may have changed. | `before`, `output` |
+| `not_changed` | The change was sent, and the font size read after it is not the one asked for. | `before`, `after`; `output` when the change did not report success |
+
+`before` and `after` are numbers; `output` is as in [Errors of rotation](#errors-of-rotation).
+
+Connection and device errors keep their own codes. When one came while or after the change was sent, the message goes on with `; the font size may have changed` and what it was at first, and `details` also hold `state` `font-size`, `before` and `may_have_changed` `true`. Without `may_have_changed`, no change was sent.
+
+### Limits of font-size
+
+- Exit 0 means that the setting read is the one asked for, not that each text has that size. An app can choose its own text sizes, and from Android 14 on large text grows less than small text.
+- An app that is open can build its screen anew when the font size changes.
+- Android also saves the present list of languages in the setting `system_locales`. The language stays; only a list that somebody had written there for the next restart is lost.
+- On a device where the font size was never set, the printed command leaves the setting at 1.0, which looks the same.
+- When you stopped a change with an interrupt, or its reply was lost, Android may still write the setting once more. Leave a second before you set the font size again.
+- When another device takes over the serial while the command runs, for example another emulator on the same port, stateset does not notice it.
 
 ## Setting the rotation
 

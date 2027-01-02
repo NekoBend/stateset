@@ -270,7 +270,7 @@ def _first(before: _Read) -> tuple[str, dict[str, object], str]:
     return "the rotation", details, _described(before)
 
 
-class RotationChange(_StateChange):
+class RotationChange(_StateChange[str]):
     """What `Device.set_rotation` did; with ``with`` it puts the old one back.
 
     Attributes:

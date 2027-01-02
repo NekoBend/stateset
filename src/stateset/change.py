@@ -1,7 +1,8 @@
 """What the changes of a state share: the request, its reply and ``with``.
 
-`stateset.rotation` and `stateset.darkmode` read a state, send one change and
-read it again. Here stands what does not depend on the state.
+`stateset.rotation`, `stateset.darkmode` and `stateset.fontsize` read a
+state, send one change and read it again. Here stands what does not depend on the
+state.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import contextlib
 # Imported at run time, not only for type checking, so that
 # typing.get_type_hints() resolves the annotations of the public API.
 from collections.abc import Callable, Mapping  # noqa: TC003
-from typing import ClassVar, Final, Self
+from typing import ClassVar, Final, Generic, Self, TypeVar
 
 from adbwire.errors import AdbwireError
 from adbwire.failure import EXIT_MARKER, _lines
@@ -19,6 +20,11 @@ from stateset.state import _StateSetState
 
 # The line after a command that ended with the exit status 0.
 _DONE: Final = EXIT_MARKER + "0"
+
+
+# The type of the values of a state. Not a type parameter of the class: those are
+# not found by typing.get_type_hints() on ``__init__``.
+V = TypeVar("V", str, float)
 
 
 def _sections(text: str) -> list[list[str]] | None:
@@ -63,15 +69,13 @@ def _may_have_changed[E: AdbwireError](
     return type(error)(msg, details=found)
 
 
-class _StateChange:
+class _StateChange(Generic[V]):  # noqa: UP046 (see V)
     """A change of a state that ``with`` puts back; `_name` is the state in a
-    sentence."""
+    sentence, `V` the type of its values."""
 
     _name: ClassVar[str]
 
-    def __init__(
-        self, before: str, after: str, restore: Callable[[], None] | None
-    ) -> None:
+    def __init__(self, before: V, after: V, restore: Callable[[], None] | None) -> None:
         self.before = before
         self.after = after
         self.changed = restore is not None

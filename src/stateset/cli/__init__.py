@@ -1,4 +1,4 @@
-"""The ``stateset`` command line: dark-mode, launch, rotation and vibrate.
+"""The ``stateset`` command line: dark-mode, font-size, launch, rotation and vibrate.
 
 Results go to stdout; progress and warnings go to stderr, each line starting
 with ``stateset:``. With ``--json`` every failure is one ``uiprobe.error/1``
@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence  # noqa: TC003
 
 from stateset.cli.commands import (
     _cmd_dark_mode,
+    _cmd_font_size,
     _cmd_launch,
     _cmd_rotation,
     _cmd_vibrate,
@@ -29,6 +30,7 @@ __all__ = ["main", "run"]
 
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "dark-mode": _cmd_dark_mode,
+    "font-size": _cmd_font_size,
     "launch": _cmd_launch,
     "rotation": _cmd_rotation,
     "vibrate": _cmd_vibrate,

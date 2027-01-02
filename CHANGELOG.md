@@ -46,6 +46,9 @@ change the API.
 
 ### Added
 
+- `stateset font-size` sets the font size, a factor from 0.25 to 5.0.
+- `Device.set_font_size()`; used with `with`, it puts the setting back at the end of
+  the block.
 - `stateset dark-mode` sets the dark mode from Android 10 on: `on`, `off`, `auto`,
   `schedule` (from Android 11) or `bedtime` (from Android 13).
 - `Device.set_dark_mode()`; used with `with`, it sets the old dark mode again at the
@@ -54,8 +57,8 @@ change the API.
   `reverse-portrait` or `reverse-landscape`, or lets it follow the device (`auto`).
 - `Device.set_rotation()`; used with `with`, it puts both rotation settings back at
   the end of the block.
-- `StateFailedError` (`state_failed`, exit code 18), raised when the rotation
-  or the dark mode cannot be read or is not changed as asked, or when the device's
+- `StateFailedError` (`state_failed`, exit code 18), raised when the rotation,
+  the dark mode or the font size cannot be read or is not changed as asked, or when the device's
   Android does not have the dark mode asked for.
 
 ### Changed

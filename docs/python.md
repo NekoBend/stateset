@@ -1,6 +1,6 @@
 # stateset from Python
 
-`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the dark mode, the rotation of the screen and the vibration.
+`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the dark mode, the font size, the rotation of the screen and the vibration.
 
 - It is created with the same arguments as `uiprobe.Device`.
 - It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
@@ -10,6 +10,7 @@
 | [`launch`](#starting-an-app-launch) | Starts an app and returns once it is in front. |
 | [`stop_app`](#stopping-an-app-stop_app) | Stops an app. |
 | [`set_dark_mode`](#setting-the-dark-mode-set_dark_mode) | Sets the dark mode of the device. |
+| [`set_font_size`](#setting-the-font-size-set_font_size) | Sets the font size of the device. |
 | [`set_rotation`](#setting-the-rotation-set_rotation) | Fixes the screen at a rotation, or lets it follow the device. |
 | [`vibrate`](#making-the-device-vibrate-vibrate) | Makes the device vibrate once. |
 
@@ -218,6 +219,50 @@ The requests are listed in [What dark-mode reads and sends](commands.md#what-dar
 `AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the dark mode may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
 
 On a pinned device the change and the putting back go out only on the proven transport. The limits are those of the command ([Limits of dark-mode](commands.md#limits-of-dark-mode)).
+
+## Setting the font size: set_font_size()
+
+`Device.set_font_size(size)` sets the font size of the device, checks the setting and returns a `stateset.FontSizeChange`:
+
+- `before`: the font size before, a `float`; 1.0 when it was not set.
+- `after`: the font size now, the one asked for.
+- `changed`: `False` when `before` was already the one asked for, so that no change was sent.
+
+The font size stays until somebody changes it. With `with`, the setting is put back at the end of the block:
+
+```python
+from stateset import Device
+
+device = Device("emulator-5554")
+with device.set_font_size(1.3):
+    print(device.dump().activity)
+```
+
+It is `stateset font-size` (see [Setting the font size](commands.md#setting-the-font-size)), which has no `with` form.
+
+### Arguments of set_font_size()
+
+- `size` is an `int` or a `float` from `stateset.MIN_FONT_SIZE` (0.25) to `stateset.MAX_FONT_SIZE` (5.0), the factor to the normal size.
+- Another type (`bool` and `str` too) raises `TypeError`, and a number outside the range raises `ValueError`, before the adb server is contacted.
+
+The requests are listed in [What font-size reads and sends](commands.md#what-font-size-reads-and-sends). Each change waits one second before it is read back, the putting back too.
+
+### The end of a font size block
+
+- The setting is read, written back as it was, once, and read again, also when the block raised. A setting that was not set is deleted again; Android can then write 1.0 into it by itself, which counts as put back.
+- Nothing is read or sent when nothing had been changed (`changed` is `False`).
+- When the font size is no longer the one that `set_font_size()` left, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- When `set_font_size()` itself raised, the block is not entered and nothing is put back.
+- The list of languages that Android saved in `system_locales` stays there.
+
+### Errors of set_font_size()
+
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-font-size), and one more at the end of a `with` block: `changed_meanwhile`, with `before` (before the block) and `after` (now). There, `before` is always the font size before the block. When it cannot be read there before the change back, the message goes on with `; the font size was not put back`, and `details` also hold `before`.
+
+`AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the font size may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
+
+On a pinned device the change and the putting back go out only on the proven transport. The limits are those of the command ([Limits of font-size](commands.md#limits-of-font-size)).
 
 ## Setting the rotation: set_rotation()
 
