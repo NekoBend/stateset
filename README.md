@@ -91,8 +91,8 @@ device.stop_app("com.example.shop")
   same options for the server ([how to get it](docs/installation.md)).
 - **`launch` checks which app is in front, not which screen it shows**
   ([what it checks](docs/commands.md#launching-an-app)).
-- **Exit 0 of `rotation` proves that the settings changed, not that the screen
-  turned.** It was tried as shell requests on emulators (Android 7.0, 16, 17 and a
+- **Exit 0 of `rotation` means that the settings are the ones asked for, not that
+  the screen turned.** It was tried as shell requests on emulators (Android 7.0, 16, 17 and a
   foldable with 17), not on a phone, a tablet that is built wide, or an app that
   fixes its rotation ([limits](docs/commands.md#setting-the-rotation)).
 - **Exit 0 of `vibrate` does not prove that the device vibrated.** Silent mode, for

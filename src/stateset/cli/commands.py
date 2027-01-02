@@ -71,10 +71,22 @@ def _cmd_launch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -> str:
+    """The command that sets `rotation` on the same device, through the same
+    server: without these options it could mean another one."""
+    words = ["stateset", "-s", device.serial]
+    if args.adb is not None:
+        words += ["--adb", args.adb]
+    if args.adb_server is not None:
+        words += ["--adb-server", args.adb_server]
+    if not args.start_server:
+        words.append("--no-start-server")
+    return shlex.join([*words, "rotation", rotation])
+
+
 def _cmd_rotation(args: argparse.Namespace) -> int:
-    serial = _single_serial(args)
     device = Device(
-        serial,
+        _single_serial(args),
         adb_server=args.adb_server,
         adb=args.adb,
         start_server=args.start_server,
@@ -92,9 +104,7 @@ def _cmd_rotation(args: argparse.Namespace) -> int:
         _emit(dumps(payload))
     elif change.changed:
         _emit(f"rotation: {change.before} -> {change.after}")
-        # The same device again: without its serial the command could mean another.
-        chosen = "" if serial is None else f"-s {shlex.quote(serial)} "
-        _emit(f"to put it back: stateset {chosen}rotation {change.before}")
+        _emit(f"to put it back: {_rotation_command(args, device, change.before)}")
     else:
         _emit(f"rotation: {change.after} (no change)")
     return 0

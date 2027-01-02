@@ -63,12 +63,13 @@ def _add_rotation_parser(add_parser: Callable[..., _Parser]) -> None:
             " size (wm size), sends the change once with settings put system, and"
             " reads the settings again. When the rotation is already the one asked"
             " for, it sends no change. The rotation stays until somebody changes"
-            " it; the output names the command that puts it back. Exit 18"
+            " it; after a change the text output names the command that puts it back."
+            " Exit 18"
             " (state_failed) when the settings cannot be read before the change"
             " (nothing is changed then) or after it, or are not the ones asked"
-            " for after it. Exit 0 proves that the settings changed, not that the"
-            " screen turned: an app can fix its own rotation. Folding or unfolding"
-            " a device can change the settings again."
+            " for after it. Exit 0 means that the settings read are the ones"
+            " asked for, not that the screen turned: an app can fix its own"
+            " rotation. Folding or unfolding a device can change the settings again."
         ),
     )
     _add_common_options(rotation, in_command=True)

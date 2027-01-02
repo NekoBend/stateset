@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable  # noqa: TC003
 from typing import Final, NamedTuple, Self
 
-from adbwire.errors import AdbError, AdbwireError
+from adbwire.errors import AdbwireError
 from adbwire.failure import _EXIT_SUFFIX, EXIT_MARKER, _escaped, _lines
 from stateset.errors import StateFailedError
 from stateset.state import _StateSetState
@@ -75,11 +75,6 @@ class _Settings(NamedTuple):
 
     auto: int | None
     fixed: int | None
-
-    def same_as(self, other: _Settings) -> bool:
-        """Whether both mean the same: Android takes one that is not set as 0."""
-        mine = (self.auto or 0, self.fixed or 0)
-        return mine == (other.auto or 0, other.fixed or 0)
 
     def shown(self) -> dict[str, int | None]:
         """Return the two settings by their Android names."""
@@ -169,15 +164,22 @@ def _write(key: str, value: int | None) -> str:
     return f"{_DELETE}{key}" if value is None else f"{_PUT}{key} {value}"
 
 
-def _set_command(word: str, words: tuple[str, str, str, str]) -> str:
-    """The request that sets `word` on a display with these `words`.
+def _wanted(word: str, before: _Read) -> _Settings:
+    """The two settings that `_set_command` leaves for `word`."""
+    if word == AUTO:
+        return _Settings(1, before.settings.fixed)
+    return _Settings(0, before.words.index(word))
+
+
+def _set_command(wanted: _Settings) -> str:
+    """The request that sets the rotation of `wanted`.
 
     A fixed rotation writes its number first: the other way round, the screen
-    could turn to the old number for a moment.
+    could turn to the old number for a moment. ``auto`` leaves the number alone.
     """
-    if word == AUTO:
+    if wanted.auto:
         return _write(_AUTO_KEY, 1) + _EXIT_SUFFIX
-    number = _write(_FIXED_KEY, words.index(word))
+    number = _write(_FIXED_KEY, wanted.fixed)
     return f"{number} && {_write(_AUTO_KEY, 0)}{_EXIT_SUFFIX}"
 
 
@@ -188,6 +190,18 @@ def _restore_command(old: _Settings) -> str:
     if old.auto:
         commands.reverse()
     return " && ".join(commands) + _EXIT_SUFFIX
+
+
+def _is_back(now: _Settings, old: _Settings, *, reported: bool) -> bool:
+    """Whether `now` is `old` after both were written back.
+
+    A deleted setting can read 0 (API 36). That counts only when the device
+    `reported` success: otherwise the 0 can be one that was written.
+    """
+    return all(
+        value == wanted or (wanted is None and value == 0 and reported)
+        for value, wanted in zip(now, old, strict=True)
+    )
 
 
 def _state_failed(
@@ -231,10 +245,14 @@ class RotationChange:
 
     At the end of a ``with`` block both settings are written back as they were,
     once, also when the block raised. They are left alone when nothing had been
-    changed, and when the rotation is no longer the one that was set: then
-    `StateFailedError` (``changed_meanwhile``) says what it is now. When the
-    block raised, its own error goes on and a failure to put the rotation back
-    is added to it as a note.
+    changed, and when one of them is no longer what `Device.set_rotation` left:
+    then `StateFailedError` (``changed_meanwhile``) says what they are now. The
+    settings are read right before they are written; a change by somebody else
+    between the two is overwritten, as Android has no request that does both.
+
+    When the block raised, its own error goes on, and an error of the putting
+    back is added to it as a note. Only a `KeyboardInterrupt` (or another
+    exception that is no `Exception`) during the putting back comes first.
     """
 
     def __init__(
@@ -268,8 +286,8 @@ class RotationChange:
             return
         try:
             restore()
-        except AdbwireError as failure:
-            error.add_note(f"the rotation was not put back: {failure}")
+        except Exception as failure:  # noqa: BLE001 - also one of a caller's pin watch
+            error.add_note(f"putting the rotation back failed: {failure}")
 
 
 class _RotationMixin(_StateSetState):
@@ -280,7 +298,7 @@ class _RotationMixin(_StateSetState):
     _CHANGING_PREFIXES = (_PUT, _DELETE)
 
     def set_rotation(self, rotation: str) -> RotationChange:
-        """Set the rotation of the screen and check that the setting changed.
+        """Set the rotation of the screen and check the settings.
 
         `rotation` is one of `ROTATIONS`: ``portrait``, ``landscape``,
         ``reverse-portrait`` and ``reverse-landscape`` fix the screen there,
@@ -313,10 +331,10 @@ class _RotationMixin(_StateSetState):
                 (``unreadable_before``, nothing sent) or after the change
                 (``unreadable_after``), or is not the one asked for after it
                 (``not_changed``).
-            AdbError: The adb protocol or a command failed. When this came after
-                the change may have been sent, the message says so and
-                ``details`` hold ``may_have_changed`` True. This holds for the
-                errors below too.
+            AdbError: The adb protocol or a command failed. When the change had
+                been sent by then, the message says that the rotation may have
+                changed, and ``details`` hold ``may_have_changed`` True. This
+                holds for the errors below too.
             AdbServerUnavailableError: The adb server cannot be reached.
             DeviceNotFoundError: The device is gone, or (pinned) it has to be
                 proven again first.
@@ -329,11 +347,18 @@ class _RotationMixin(_StateSetState):
         before = self._read_rotation_before()
         if before.word == word:
             return RotationChange(word, word, None)
-        command = _set_command(word, before.words)
-        after = self._change_rotation(command, before, lambda read: read.word == word)
+        wanted = _wanted(word, before)
+
+        def is_set(read: _Read, *, reported: bool) -> bool:
+            del reported  # the settings decide, whatever the command said
+            # Somebody can have changed the number beside ``auto``: that is no
+            # failure here, but it is not overwritten later.
+            return read.word == word and (word == AUTO or read.settings == wanted)
+
+        after = self._change_rotation(_set_command(wanted), before, is_set)
 
         def restore() -> None:
-            self._restore_rotation(before, after)
+            self._restore_rotation(before, wanted)
 
         return RotationChange(before.word, after.word, restore)
 
@@ -350,61 +375,92 @@ class _RotationMixin(_StateSetState):
             raise _state_failed("unreadable_before", msg, output=reply)
         return read
 
+    def _send_rotation(self, command: str, sent: list[str]) -> str:
+        """Send `command` once, as a request that changes the device; it is put
+        into `sent` right before it is written to the connection."""
+
+        def noting(guard: Callable[[], None]) -> Callable[[], None]:
+            def before_send() -> None:
+                guard()  # refuses by raising
+                sent.append(command)
+
+            return before_send
+
+        raw = self._call(
+            lambda pin, guard: self._client.shell(
+                self.serial, command, **pin, **self._extras(noting(guard))
+            ),
+            strict=True,
+            changing=True,
+        )
+        return raw.decode("utf-8", errors="replace")
+
     def _change_rotation(
-        self, command: str, before: _Read, wanted: Callable[[_Read], bool]
+        self,
+        command: str,
+        before: _Read,
+        is_right: Callable[..., bool],
+        *,
+        back: bool = False,
     ) -> _Read:
-        """Send `command` once and return the rotation read after it, which has
-        to be the one `wanted`."""
+        """Send `command` once and return the rotation read after it, for which
+        `is_right` has to hold. `before` is the rotation at first; `back` says
+        that the command puts it back."""
+        name = "the change back" if back else "the change"
+        sent: list[str] = []
         try:
-            sent = self._shell_text(command)
-        except AdbError as error:
-            raise _may_have_changed(error) from error
-        reported = _lines(sent)[-2:] == [_DONE, ""]
-        if not reported:
-            self._doubt(StateFailedError("the change did not report success"))
-        try:
+            answer = self._send_rotation(command, sent)
+            reported = _lines(answer)[-2:] == [_DONE, ""]
+            if not reported:
+                self._doubt(StateFailedError("the change did not report success"))
             reply = self._rotation_reply()
         except AdbwireError as error:
-            raise _may_have_changed(error) from error
+            if sent:
+                raise _may_have_changed(error, before, back=back) from error
+            if back:
+                raise _not_put_back(error, before) from error
+            raise
         after = _parse(reply)
         if after is None:
             msg = (
-                "the change was sent, but the rotation could not be read after it;"
-                f" before it was {_described(before)}"
+                f"{name} was sent, but the rotation could not be read after it;"
+                f" at first it was {_described(before)}"
             )
             raise _state_failed("unreadable_after", msg, before=before, output=reply)
-        if not wanted(after):
+        if not is_right(after, reported=reported):
             msg = (
-                "the change was sent, but the rotation is not the one asked for:"
-                f" before {_described(before)}, now {_described(after)}"
+                f"{name} was sent, but the rotation is not the one asked for:"
+                f" now {_described(after)}, at first it was {_described(before)}"
             )
-            output = "" if reported else sent
+            output = "" if reported else answer
             raise _state_failed(
                 "not_changed", msg, before=before, after=after, output=output
             )
         return after
 
-    def _restore_rotation(self, before: _Read, after: _Read) -> None:
-        """Put the settings of `before` back, if they are still those of `after`."""
+    def _restore_rotation(self, before: _Read, left: _Settings) -> None:
+        """Put the settings of `before` back, if they are still those that
+        `set_rotation` `left`."""
         try:
             now = self._read_rotation_before()
         except AdbwireError as error:
             raise _not_put_back(error, before) from error
-        if not now.settings.same_as(after.settings):
+        if now.settings != left:
             msg = (
                 "the rotation was changed meanwhile and is left as it is:"
                 f" now {_described(now)}, at first it was {_described(before)}"
             )
             raise _state_failed("changed_meanwhile", msg, before=before, after=now)
         old = before.settings
-        self._change_rotation(
-            _restore_command(old), before, lambda read: read.settings.same_as(old)
-        )
+
+        def is_back(read: _Read, *, reported: bool) -> bool:
+            return _is_back(read.settings, old, reported=reported)
+
+        self._change_rotation(_restore_command(old), before, is_back, back=True)
 
 
 def _not_put_back[E: AdbwireError](error: E, before: _Read) -> E:
-    """Return `error` of the read before putting back as one that left the
-    rotation as `Device.set_rotation` had set it."""
+    """Return `error`, which came before anything was written back."""
     details = {**error.details, "state": "rotation", "before": before.word}
     details["before_settings"] = before.settings.shown()
     msg = (
@@ -414,8 +470,11 @@ def _not_put_back[E: AdbwireError](error: E, before: _Read) -> E:
     return type(error)(msg, details=details)
 
 
-def _may_have_changed[E: AdbwireError](error: E) -> E:
-    """Return `error` as one that came after the change may have been sent."""
-    details = {**error.details, "state": "rotation", "may_have_changed": True}
-    msg = f"{error.message}; the rotation may have changed"
+def _may_have_changed[E: AdbwireError](error: E, before: _Read, *, back: bool) -> E:
+    """Return `error`, which came after the change was sent."""
+    details = {**error.details, "state": "rotation", "before": before.word}
+    details["before_settings"] = before.settings.shown()
+    details["may_have_changed"] = True
+    what = "may or may not have been put back" if back else "may have changed"
+    msg = f"{error.message}; the rotation {what}: at first it was {_described(before)}"
     return type(error)(msg, details=details)

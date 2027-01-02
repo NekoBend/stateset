@@ -8,11 +8,18 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from typing import TYPE_CHECKING
 
 import pytest
 
-from adbwire.errors import AdbError
+from adbwire import adb
+from adbwire.errors import (
+    AdbError,
+    AdbwireError,
+    DeviceNotFoundError,
+    DeviceOfflineError,
+)
 from adbwire.select import IDENTITY_COMMAND
 from stateset import ROTATIONS, Device, RotationChange, StateFailedError, cli
 from tests.adbwire.fake_adb_server import Reset
@@ -54,7 +61,25 @@ NUMBERS = {
 }
 NUMBERS[SQUARE] = NUMBERS[UPRIGHT]
 WORDS = ("portrait", "landscape", "reverse-portrait", "reverse-landscape")
-FROM_AUTO = "before it was auto (accelerometer_rotation 1, user_rotation 0)"
+
+
+def described(word: str, auto: int | None, fixed: int | None) -> str:
+    """The word and both settings, as the messages name them."""
+    shown = ["null" if value is None else value for value in (auto, fixed)]
+    return f"{word} (accelerometer_rotation {shown[0]}, user_rotation {shown[1]})"
+
+
+def settings(auto: int | None, fixed: int | None) -> dict[str, int | None]:
+    return {"accelerometer_rotation": auto, "user_rotation": fixed}
+
+
+AT_FIRST = "at first it was " + described("auto", 1, 0)
+# How the message of a connection that broke starts; the rest is the system's.
+LOST = "connection to the adb server failed: "
+MAY_HAVE = f"; the rotation may have changed: {AT_FIRST}"
+MAY_BE_BACK = f"; the rotation may or may not have been put back: {AT_FIRST}"
+NOT_PUT_BACK = f"; the rotation was not put back: {AT_FIRST}"
+CHANGED_MEANWHILE = "the rotation was changed meanwhile and is left as it is: now "
 
 
 def fixed_command(number: int) -> str:
@@ -62,6 +87,7 @@ def fixed_command(number: int) -> str:
 
 
 AUTO_COMMAND = f"{PUT_AUTO}1{END}"
+RESTORE = f"{PUT_AUTO}1 && {PUT_FIXED}0{END}"
 
 
 def make(fake_adb: FakeAdbServer, **options: object) -> RotationAndroid:
@@ -217,6 +243,10 @@ UNREADABLE = {
     "fixed-minus": reply(fixed="-1"),
     "fixed-zeros": reply(fixed="00"),
     "auto-status": reply(status=(1, 0, 0)),
+    "fixed-status": reply(status=(0, 1, 0)),
+    "one-section-more": reply() + b"uiprobe-exit:0\n",
+    "one-full-section-more": reply() + b"0\nuiprobe-exit:0\n",
+    "cut-after-the-end": reply() + b"more",
     "size-status": reply(status=(0, 0, 255)),
     "cut": reply()[:-1],
     "cut-early": reply()[:20],
@@ -247,6 +277,16 @@ def test_an_unreadable_value_before_changes_nothing(fake_adb, name):
     assert (android.auto, android.fixed) == (1, 0)
 
 
+def test_a_size_that_was_set_is_enough(fake_adb):
+    # Wide, so the number of landscape is 0.
+    android = make(fake_adb)
+    size = "Override size: 2560x1600"
+    android.read_replies = {1: reply(size=size), 2: reply(auto="0", size=size)}
+    change = connect(fake_adb).set_rotation("landscape")
+    assert (change.before, change.after) == ("auto", "landscape")
+    assert sent(fake_adb) == [READ, fixed_command(0), READ]
+
+
 def test_replies_with_cr_lf_are_read(fake_adb):
     android = make(fake_adb, fixed=2)
     android.crlf = True
@@ -272,7 +312,7 @@ def test_an_unreadable_value_after_says_what_was_before(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the rotation could not be read after it; " + FROM_AUTO
+        f"the change was sent, but the rotation could not be read after it; {AT_FIRST}"
     )
     assert info.value.details == {
         "state": "rotation",
@@ -290,18 +330,16 @@ def test_an_ignored_write_is_not_changed(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the rotation is not the one asked for: before"
-        " auto (accelerometer_rotation 1, user_rotation 0), now auto"
-        " (accelerometer_rotation 1, user_rotation 0)"
+        "the change was sent, but the rotation is not the one asked for: now "
+        f"{described('auto', 1, 0)}, {AT_FIRST}"
     )
-    settings = {"accelerometer_rotation": 1, "user_rotation": 0}
     assert info.value.details == {
         "state": "rotation",
         "reason": "not_changed",
         "before": "auto",
-        "before_settings": settings,
+        "before_settings": settings(1, 0),
         "after": "auto",
-        "after_settings": settings,
+        "after_settings": settings(1, 0),
     }
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
 
@@ -312,9 +350,8 @@ def test_a_write_of_which_only_the_first_part_worked(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the rotation is not the one asked for: before"
-        " auto (accelerometer_rotation 1, user_rotation 0), now auto"
-        " (accelerometer_rotation 1, user_rotation 1)"
+        "the change was sent, but the rotation is not the one asked for: now "
+        f"{described('auto', 1, 1)}, {AT_FIRST}"
     )
     assert info.value.details == {
         "state": "rotation",
@@ -356,14 +393,26 @@ def test_a_change_by_somebody_else_before_the_read_back_is_not_changed(fake_adb)
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
 
 
+def assert_may_have_changed(error: AdbwireError, message: str) -> None:
+    assert error.message.startswith(message)
+    assert error.message.endswith(MAY_HAVE)
+    details = dict(error.details)
+    assert details.pop("request", details.pop("serial", None))
+    details.pop("message", None)
+    assert details == {
+        "state": "rotation",
+        "before": "auto",
+        "before_settings": settings(1, 0),
+        "may_have_changed": True,
+    }
+
+
 def test_a_dropped_write_is_not_sent_again(fake_adb):
     android = make(fake_adb)
     android.drop_write = True
     with pytest.raises(AdbError) as info:
         connect(fake_adb).set_rotation("landscape")
-    assert info.value.message.endswith("; the rotation may have changed")
-    assert info.value.details["may_have_changed"] is True
-    assert info.value.details["state"] == "rotation"
+    assert_may_have_changed(info.value, LOST)
     assert sent(fake_adb) == [READ, fixed_command(1)]
     assert android.dropped == [fixed_command(1)]
     assert_no_resend_after_drop(android, fake_adb)
@@ -375,10 +424,150 @@ def test_a_read_that_fails_after_the_write_says_it_may_have_changed(fake_adb):
     android.read_replies[2] = Reset()
     with pytest.raises(AdbError) as info:
         connect(fake_adb).set_rotation("landscape")
-    assert info.value.message.endswith("; the rotation may have changed")
-    assert info.value.details["may_have_changed"] is True
-    assert info.value.details["state"] == "rotation"
+    assert_may_have_changed(info.value, LOST)
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
+
+
+@pytest.mark.parametrize(
+    ("state", "error", "message"),
+    [
+        ("offline", DeviceOfflineError, "device 'emulator-5554' is offline"),
+        (None, DeviceNotFoundError, "device 'emulator-5554' not found"),
+    ],
+    ids=["offline", "gone"],
+)
+def test_a_device_lost_before_the_read_back_may_have_changed(
+    fake_adb, state, error, message
+):
+    android = make(fake_adb)
+
+    def lose(kind: str) -> None:
+        if kind != "write":
+            return
+        if state is None:
+            fake_adb.devices.clear()
+        else:
+            fake_adb.devices[0]["state"] = state
+
+    android.after_request = lose
+    with pytest.raises(error) as info:
+        connect(fake_adb).set_rotation("landscape")
+    assert type(info.value) is error
+    assert_may_have_changed(info.value, message + "; ")
+    # The read back is refused with the selection of the device.
+    assert sent(fake_adb) == [READ, fixed_command(1)]
+
+
+# --- a failure before the write is written ---
+
+# The request of the second exchange that is reset, and whether the device is
+# pinned.
+BEFORE_THE_WRITE = {
+    "selection": (f"host:transport:{SERIAL}", False),
+    "pinned-listing": ("host:devices-l", True),
+    "pinned-selection": (f"host:transport-id:{TRANSPORT}", True),
+}
+
+
+def reset_after_read(
+    fake_adb: FakeAdbServer, android: RotationAndroid, number: int, request: str
+) -> None:
+    """Reset every `request` that follows read `number` of the rotation."""
+
+    def arm(kind: str) -> None:
+        if kind == "read" and android.reads == number:
+            fake_adb.reset(request)
+
+    android.after_request = arm
+
+
+@pytest.mark.parametrize("name", BEFORE_THE_WRITE)
+def test_a_write_that_was_not_sent_changed_nothing(fake_adb, name):
+    request, pinned = BEFORE_THE_WRITE[name]
+    android = make(fake_adb)
+    device = connect(fake_adb)
+    if pinned:
+        device.pin_transport()
+    reset_after_read(fake_adb, android, 1, request)
+    with pytest.raises(AdbError) as info:
+        device.set_rotation("landscape")
+    assert info.value.message.startswith(LOST)
+    assert "rotation" not in info.value.message
+    assert info.value.details == {"request": request}
+    assert sent(fake_adb) == ([IDENTITY_COMMAND] if pinned else []) + [READ]
+    assert fake_adb.requests[-1] == request
+    assert (android.auto, android.fixed) == (1, 0)
+
+
+@pytest.mark.parametrize("name", BEFORE_THE_WRITE)
+def test_a_write_back_that_was_not_sent_says_not_put_back(fake_adb, name):
+    request, pinned = BEFORE_THE_WRITE[name]
+    android = make(fake_adb)
+    device = connect(fake_adb)
+    if pinned:
+        device.pin_transport()
+    reset_after_read(fake_adb, android, 3, request)
+    with pytest.raises(AdbError) as info, device.set_rotation("landscape"):
+        pass
+    assert info.value.message.startswith(LOST)
+    assert info.value.message.endswith(NOT_PUT_BACK)
+    assert info.value.details == {
+        "request": request,
+        "state": "rotation",
+        "before": "auto",
+        "before_settings": settings(1, 0),
+    }
+    assert sent(fake_adb) == ([IDENTITY_COMMAND] if pinned else []) + [
+        READ,
+        fixed_command(1),
+        READ,
+        READ,
+    ]
+    assert (android.auto, android.fixed) == (0, 1)
+
+
+def test_a_write_refused_at_the_last_check_changed_nothing(fake_adb, monkeypatch):
+    # Something happens to the pin after the transport was selected and before
+    # the write is written: the pin refuses the write there.
+    android = make(fake_adb)
+    device = connect(fake_adb)
+    device.pin_transport()
+    real = device._dispatch_guard
+
+    def moved(epoch, dispatch):
+        device._epoch += 1
+        return real(epoch, dispatch)
+
+    monkeypatch.setattr(device, "_dispatch_guard", moved)
+    with pytest.raises(DeviceNotFoundError) as info:
+        device.set_rotation("landscape")
+    assert info.value.message == (
+        f"{SERIAL} has to be proven again before an input (transport"
+        f" {TRANSPORT}); nothing was sent"
+    )
+    assert info.value.details == {"serial": SERIAL, "reason": "pin_not_proven"}
+    assert sent(fake_adb) == [IDENTITY_COMMAND, READ]
+    assert fake_adb.requests[-1] == f"host:transport-id:{TRANSPORT}"
+    assert (android.auto, android.fixed) == (1, 0)
+
+
+def test_a_lost_reply_of_the_write_back_may_have_put_it_back(fake_adb):
+    android = make(fake_adb)
+    with pytest.raises(AdbError) as info, connect(fake_adb).set_rotation("landscape"):
+        android.drop_write = True
+    assert info.value.message.startswith(LOST)
+    assert info.value.message.endswith(MAY_BE_BACK)
+    assert info.value.details == {
+        "request": f"shell:{RESTORE}",
+        "state": "rotation",
+        "before": "auto",
+        "before_settings": settings(1, 0),
+        "may_have_changed": True,
+    }
+    assert sent(fake_adb) == [READ, fixed_command(1), READ, READ, RESTORE]
+    assert android.dropped == [RESTORE]
+    assert_no_resend_after_drop(android, fake_adb)
+    assert (android.auto, android.fixed) == (1, 0)
 
 
 def test_a_read_that_fails_before_the_write_says_nothing_of_a_change(fake_adb):
@@ -451,9 +640,7 @@ def test_with_leaves_a_rotation_that_was_changed_meanwhile(fake_adb):
     ):
         android.fixed = 3
     assert info.value.message == (
-        "the rotation was changed meanwhile and is left as it is: now"
-        " reverse-landscape (accelerometer_rotation 0, user_rotation 3), at first"
-        " it was auto (accelerometer_rotation 1, user_rotation 0)"
+        f"{CHANGED_MEANWHILE}{described('reverse-landscape', 0, 3)}, {AT_FIRST}"
     )
     assert info.value.details == {
         "state": "rotation",
@@ -467,7 +654,19 @@ def test_with_leaves_a_rotation_that_was_changed_meanwhile(fake_adb):
     assert (android.auto, android.fixed) == (0, 3)
 
 
-@pytest.mark.parametrize("fault", ["changed_meanwhile", "dropped", "ignored"])
+NOTES = {
+    "changed_meanwhile": (
+        f"{CHANGED_MEANWHILE}{described('reverse-landscape', 0, 3)}, {AT_FIRST}"
+    ),
+    "dropped": MAY_BE_BACK,
+    "ignored": (
+        "the change back was sent, but the rotation is not the one asked for:"
+        f" now {described('landscape', 0, 1)}, {AT_FIRST}"
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", NOTES)
 def test_the_error_of_the_block_goes_on_when_putting_back_fails(fake_adb, fault):
     android = make(fake_adb)
     error = LookupError("from the block")
@@ -486,11 +685,16 @@ def test_the_error_of_the_block_goes_on_when_putting_back_fails(fake_adb, fault)
         block()
     assert info.value is error
     [note] = error.__notes__
-    assert note.startswith("the rotation was not put back: ")
-    restore = f"{PUT_AUTO}1 && {PUT_FIXED}0{END}"
+    text = note.removeprefix("putting the rotation back failed: ")
+    assert text != note
+    if fault == "dropped":
+        assert text.startswith(LOST)
+        assert text.endswith(NOTES[fault])
+    else:
+        assert text == NOTES[fault]
     expected = [READ, fixed_command(1), READ, READ]
     if fault != "changed_meanwhile":
-        expected.append(restore)
+        expected.append(RESTORE)
     if fault == "ignored":
         expected.append(READ)
     assert sent(fake_adb) == expected
@@ -542,6 +746,280 @@ def test_a_second_with_does_nothing(fake_adb):
     assert sent(fake_adb) == done
 
 
+# --- what the putting back compares ---
+
+
+def test_auto_with_a_number_written_meanwhile_is_set_but_not_put_back(fake_adb):
+    android = make(fake_adb, auto=0, fixed=3)
+
+    def interfere(kind: str) -> None:
+        if kind == "write":
+            android.fixed = 1
+
+    android.after_request = interfere
+    change = connect(fake_adb).set_rotation("auto")
+    assert (change.before, change.after) == ("reverse-landscape", "auto")
+    with pytest.raises(StateFailedError) as info, change:
+        pass
+    assert info.value.message == (
+        f"{CHANGED_MEANWHILE}{described('auto', 1, 1)}, at first it was "
+        + described("reverse-landscape", 0, 3)
+    )
+    assert info.value.details == {
+        "state": "rotation",
+        "reason": "changed_meanwhile",
+        "before": "reverse-landscape",
+        "before_settings": settings(0, 3),
+        "after": "auto",
+        "after_settings": settings(1, 1),
+    }
+    assert sent(fake_adb) == [READ, AUTO_COMMAND, READ, READ]
+    assert (android.auto, android.fixed) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("old", "word", "new", "shown"),
+    [
+        # The word stays; the number that was 0 is not set any more.
+        ((1, 3), "portrait", (0, None), "portrait"),
+        # Only accelerometer_rotation is another.
+        ((1, 0), "landscape", (1, 1), "auto"),
+        # Only user_rotation is another.
+        ((1, 0), "landscape", (0, 2), "reverse-portrait"),
+        # Only user_rotation is another, and the word stays auto.
+        ((0, 3), "auto", (1, 1), "auto"),
+    ],
+    ids=["deleted", "auto-only", "number-only", "number-beside-auto"],
+)
+def test_a_setting_changed_in_the_block_is_left(fake_adb, old, word, new, shown):
+    android = make(fake_adb, auto=old[0], fixed=old[1])
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_rotation(word),
+    ):
+        android.auto, android.fixed = new
+    first = "auto" if old[0] else WORDS[old[1]]
+    assert info.value.message == (
+        f"{CHANGED_MEANWHILE}{described(shown, *new)}, at first it was "
+        + described(first, *old)
+    )
+    assert info.value.details == {
+        "state": "rotation",
+        "reason": "changed_meanwhile",
+        "before": first,
+        "before_settings": settings(*old),
+        "after": shown,
+        "after_settings": settings(*new),
+    }
+    write = AUTO_COMMAND if word == "auto" else fixed_command(NUMBERS[UPRIGHT][word])
+    assert sent(fake_adb) == [READ, write, READ, READ]
+    assert (android.auto, android.fixed) == new
+
+
+@pytest.mark.parametrize(
+    ("fixed", "word", "restore"),
+    [
+        (None, "landscape", f"{PUT_AUTO}1 && {DELETE_FIXED}{END}"),
+        # The number left behind is 0, which a deleted one can read as.
+        (None, "portrait", f"{PUT_AUTO}1 && {DELETE_FIXED}{END}"),
+        (2, "landscape", f"{PUT_AUTO}1 && {PUT_FIXED}2{END}"),
+    ],
+    ids=["unset", "unset-left-at-0", "number"],
+)
+def test_a_write_back_of_which_only_the_first_part_ran(fake_adb, fixed, word, restore):
+    android = make(fake_adb, fixed=fixed)
+    number = NUMBERS[UPRIGHT][word]
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_rotation(word),
+    ):
+        android.first_part_only = True
+    assert info.value.message == (
+        "the change back was sent, but the rotation is not the one asked for: now "
+        f"{described('auto', 1, number)}, at first it was "
+        + described("auto", 1, fixed)
+    )
+    assert info.value.details == {
+        "state": "rotation",
+        "reason": "not_changed",
+        "before": "auto",
+        "before_settings": settings(1, fixed),
+        "after": "auto",
+        "after_settings": settings(1, number),
+        "output": "uiprobe-exit:1",
+    }
+    assert sent(fake_adb) == [READ, fixed_command(number), READ, READ, restore, READ]
+
+
+def test_a_deleted_setting_that_reads_0_is_back_when_reported(fake_adb):
+    android = make(fake_adb, fixed=None)
+    android.deleted_reads_zero = True
+    with connect(fake_adb).set_rotation("landscape"):
+        pass
+    restore = f"{PUT_AUTO}1 && {DELETE_FIXED}{END}"
+    assert sent(fake_adb) == [READ, fixed_command(1), READ, READ, restore, READ]
+    assert (android.auto, android.fixed) == (1, None)
+
+
+# --- a reply of a write that is not a success, on a pinned device ---
+
+BAD_ANSWERS = {"missing": b"", "cut": b"uiprobe-exit:0", "status": b"uiprobe-exit:1\n"}
+
+
+def pinned(fake_adb: FakeAdbServer) -> Device:
+    device = connect(fake_adb)
+    device.pin_transport()
+    return device
+
+
+@pytest.mark.parametrize("other_device", [False, True], ids=["same", "other"])
+@pytest.mark.parametrize("name", BAD_ANSWERS)
+def test_a_pinned_device_is_proven_again_after_the_write(fake_adb, name, other_device):
+    android = make(fake_adb)
+    device = pinned(fake_adb)
+    android.write_reply = BAD_ANSWERS[name]
+    if other_device:
+
+        def swap(kind: str) -> None:
+            if kind == "write":
+                android.boot_id = "00000000-0000-0000-0000-000000000000"
+
+        android.after_request = swap
+        with pytest.raises(DeviceNotFoundError) as info:
+            device.set_rotation("landscape")
+        assert info.value.message.endswith(MAY_HAVE)
+        assert info.value.details["may_have_changed"] is True
+    else:
+        assert device.set_rotation("landscape").changed
+    expected = [IDENTITY_COMMAND, READ, fixed_command(1), IDENTITY_COMMAND]
+    assert sent(fake_adb) == expected + ([] if other_device else [READ])
+    assert violations(fake_adb.requests, TRANSPORT) == []
+
+
+@pytest.mark.parametrize("other_device", [False, True], ids=["same", "other"])
+@pytest.mark.parametrize("name", BAD_ANSWERS)
+def test_a_pinned_device_is_proven_again_after_the_write_back(
+    fake_adb, name, other_device
+):
+    android = make(fake_adb)
+    device = pinned(fake_adb)
+    change = device.set_rotation("landscape")
+
+    def swap(kind: str) -> None:
+        if kind == "write" and other_device:
+            android.boot_id = "00000000-0000-0000-0000-000000000000"
+
+    android.after_request = swap
+    android.write_reply = BAD_ANSWERS[name]
+    if other_device:
+        with pytest.raises(DeviceNotFoundError) as info, change:
+            pass
+        assert info.value.message.endswith(MAY_BE_BACK)
+        assert info.value.details["may_have_changed"] is True
+    else:
+        with change:
+            pass
+    expected = [IDENTITY_COMMAND, READ, fixed_command(1), READ, READ, RESTORE]
+    expected.append(IDENTITY_COMMAND)
+    assert sent(fake_adb) == expected + ([] if other_device else [READ])
+    assert violations(fake_adb.requests, TRANSPORT) == []
+
+
+# --- exceptions that are not errors of the device ---
+
+
+def watched(
+    fake_adb: FakeAdbServer, raised: BaseException
+) -> tuple[Device, RotationChange]:
+    """A pinned device with the rotation set, whose pin watch raises `raised`.
+
+    The watch is asked only when the device has to be proven again, so a read
+    that fails has to come first (`lose_the_proof`).
+    """
+    android = make(fake_adb)
+    device = pinned(fake_adb)
+    android.override(re.compile(r"\Adumpsys "), Reset())
+
+    def watch() -> bool:
+        raise raised
+
+    device.set_pin_watch(watch)
+    return device, device.set_rotation("landscape")
+
+
+def lose_the_proof(device: Device) -> None:
+    with pytest.raises(AdbError):
+        device.foreground()
+
+
+def assert_nothing_written_back(fake_adb: FakeAdbServer) -> None:
+    commands = [command for _, _, command in fake_adb.commands]
+    assert commands[:4] == [IDENTITY_COMMAND, READ, fixed_command(1), READ]
+    assert len(commands) == 5
+    assert commands[4].startswith("dumpsys ")
+    assert fake_adb.unexpected == []
+
+
+def test_an_error_of_the_pin_watch_does_not_replace_that_of_the_block(fake_adb):
+    device, change = watched(fake_adb, RuntimeError("from the watch"))
+    error = LookupError("from the block")
+
+    def block() -> None:
+        lose_the_proof(device)
+        raise error
+
+    with pytest.raises(LookupError) as info, change:
+        block()
+    assert info.value is error
+    assert error.__notes__ == ["putting the rotation back failed: from the watch"]
+    assert_nothing_written_back(fake_adb)
+
+
+def test_an_error_of_the_pin_watch_is_raised_as_it_is(fake_adb):
+    raised = RuntimeError("from the watch")
+    device, change = watched(fake_adb, raised)
+    with pytest.raises(RuntimeError) as info, change:
+        lose_the_proof(device)
+    assert info.value is raised
+    assert str(raised) == "from the watch"
+    assert_nothing_written_back(fake_adb)
+
+
+def test_an_interrupt_while_putting_back_comes_first(fake_adb):
+    raised = KeyboardInterrupt()
+    device, change = watched(fake_adb, raised)
+    error = LookupError("from the block")
+
+    def block() -> None:
+        lose_the_proof(device)
+        raise error
+
+    with pytest.raises(KeyboardInterrupt) as info, change:
+        block()
+    assert info.value is raised
+    assert info.value.__context__ is error
+    assert not getattr(error, "__notes__", [])
+    assert_nothing_written_back(fake_adb)
+
+
+def test_an_interrupt_in_the_block_survives_a_failed_putting_back(fake_adb):
+    android = make(fake_adb)
+    change = connect(fake_adb).set_rotation("landscape")
+    interrupt = KeyboardInterrupt()
+
+    def block() -> None:
+        android.write_ignored = True
+        raise interrupt
+
+    with pytest.raises(KeyboardInterrupt) as info, change:
+        block()
+    assert info.value is interrupt
+    assert interrupt.__notes__ == [
+        f"putting the rotation back failed: {NOTES['ignored']}"
+    ]
+    assert sent(fake_adb) == [READ, fixed_command(1), READ, READ, RESTORE, READ]
+
+
 # --- a pinned device ---
 
 
@@ -581,12 +1059,21 @@ def invoke(capsys, fake_adb: FakeAdbServer, *argv: str) -> tuple[int, str, str]:
     return code, captured.out, captured.err
 
 
+def way_back(*options: str) -> str:
+    """The line that names the command which puts auto back."""
+    words = ["stateset", "-s", SERIAL, *options, "rotation", "auto"]
+    return f"to put it back: {shlex.join(words)}\n"
+
+
 def test_cli_text(capsys, fake_adb):
+    # The device was not named, and the way back names it.
     make(fake_adb)
     code, out, err = invoke(capsys, fake_adb, "rotation", "landscape")
     assert (code, err) == (0, "")
     assert out == (
-        "rotation: auto -> landscape\nto put it back: stateset rotation auto\n"
+        "rotation: auto -> landscape\n"
+        f"to put it back: stateset -s {SERIAL} --adb-server {fake_adb.address}"
+        " rotation auto\n"
     )
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
     code, out, err = invoke(capsys, fake_adb, "rotation", "landscape")
@@ -594,14 +1081,48 @@ def test_cli_text(capsys, fake_adb):
     assert sent(fake_adb) == [READ, fixed_command(1), READ, READ]
 
 
-def test_cli_names_the_chosen_device_in_the_way_back(capsys, fake_adb):
-    make(fake_adb)
-    code, out, err = invoke(capsys, fake_adb, "-s", SERIAL, "rotation", "landscape")
+def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tmp_path):
+    android = make(fake_adb)
+    # A path with a space, which a shell needs quoted. It is never run: the
+    # server is there.
+    folder = tmp_path / "my tools"
+    folder.mkdir()
+    (folder / "adb").write_text("", encoding="utf-8")
+    (folder / "adb").chmod(0o755)
+    program = str(folder / "adb")
+    argv = ("--no-start-server", "--adb", program, "-s", SERIAL)
+    code, out, err = invoke(capsys, fake_adb, *argv, "rotation", "landscape")
     assert (code, err) == (0, "")
-    assert out == (
-        "rotation: auto -> landscape\n"
-        f"to put it back: stateset -s {SERIAL} rotation auto\n"
-    )
+    options = ("--adb", program, "--adb-server", fake_adb.address)
+    line = way_back(*options, "--no-start-server")
+    assert out == "rotation: auto -> landscape\n" + line
+    assert f" --adb '{program}' " in line
+    # The printed command, run as it stands.
+    words = shlex.split(line.removeprefix("to put it back: "))
+    assert cli.run(words[1:]) == 0
+    # auto writes only accelerometer_rotation: the number stays.
+    assert (android.auto, android.fixed) == (1, 1)
+    assert sent(fake_adb) == [
+        READ,
+        fixed_command(1),
+        READ,
+        READ,
+        AUTO_COMMAND,
+        READ,
+    ]
+
+
+def test_cli_the_way_back_without_options_names_the_device(
+    capsys, fake_adb, monkeypatch
+):
+    make(fake_adb)
+    server = adb.ServerAddress("127.0.0.1", fake_adb.port, is_default=True)
+    monkeypatch.setattr(adb, "DEFAULT_SERVER", server)
+    assert cli.run(["rotation", "landscape"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out == "rotation: auto -> landscape\n" + way_back()
+    assert sent(fake_adb) == [READ, fixed_command(1), READ]
 
 
 def test_cli_json(capsys, fake_adb):

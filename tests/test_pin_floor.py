@@ -401,6 +401,19 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
 ) -> None:
     _fake(fake_adb)
     records = _record_requests(monkeypatch)
+    # The write of the rotation goes through `_call`, which is told itself that
+    # it changes the device: (command, changing) of each.
+    written: list[tuple[str, bool]] = []
+    send = _RotationMixin._send_rotation.__code__
+    original = _PinMixin._call
+
+    def recorded(self, call, **kwargs):
+        caller = sys._getframe(1)
+        if caller.f_code is send:
+            written.append((caller.f_locals["command"], kwargs["changing"]))
+        return original(self, call, **kwargs)
+
+    monkeypatch.setattr(_PinMixin, "_call", recorded)
     device = stateset.Device(adb_server=fake_adb.address)
     device.launch(SHOP, restart=True)
     device.stop_app(SHOP)
@@ -416,12 +429,15 @@ def test_every_unmarked_request_starts_with_what_its_mixin_declares(
         assert command.startswith(declared), (owner.__name__, command)
         sending.setdefault(owner, []).append(command)
     # Every mixin sent something, and nothing else sent unmarked.
-    assert set(sending) == set(DECLARED)
+    assert set(sending) == {_AppsMixin, _VibrateMixin}
+    assert {*sending, _RotationMixin} == set(DECLARED)
     # Stop and start, stop, start; one vibrate script.
     assert len(sending[_AppsMixin]) == 4
     assert len(sending[_VibrateMixin]) == 1
     # The change and the putting back.
-    assert len(sending[_RotationMixin]) == 2
+    assert [changing for _, changing in written] == [True, True]
+    assert all(command.startswith(SETTINGS) for command, _ in written)
+    sending[_RotationMixin] = [command for command, _ in written]
     # Every one of them reached the device.
     received = [command for _, kind, command in fake_adb.commands if kind == "shell"]
     for commands in sending.values():

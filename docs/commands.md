@@ -89,7 +89,7 @@ $ stateset -s emulator-5554 rotation auto
 rotation: auto (no change)
 ```
 
-The rotation stays until somebody changes it. The printed command repeats `-s` when you gave it, but no other option.
+The rotation stays until somebody changes it. After a change, the text output names the command that puts it back, with the serial of the device and the `--adb`, `--adb-server` and `--no-start-server` that you gave. An environment variable that names the server is not repeated.
 
 With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation", "before": "auto", "after": "landscape", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are values of the table above. `changed` is `false` when the device already had the rotation asked for.
 
@@ -137,11 +137,11 @@ It exits with 18 (`state_failed`, `details.state` `rotation`) in these cases:
 - `before_settings` and `after_settings` hold `accelerometer_rotation` and `user_rotation` as numbers, `null` when not set.
 - `output` is the start of the reply, without the space around it, cut to 200 characters and escaped. It is missing when the reply is blank. The reply is that of the read, or for `not_changed` that of the change.
 
-Connection and device errors keep their own codes. When one came after the change may have been sent, its message ends with `; the rotation may have changed`, and `details` hold `state` `rotation` and `may_have_changed` `true`.
+Connection and device errors keep their own codes. When the change had been sent by then, the message goes on with `; the rotation may have changed` and what it was at first, and `details` also hold `state` `rotation`, `before`, `before_settings` and `may_have_changed` `true`. Without `may_have_changed`, the change was not sent.
 
 ### Limits of rotation
 
-- Exit 0 proves that the settings changed, not that the screen turned. An app that fixes its own rotation does not turn.
+- Exit 0 means that the settings read are the ones asked for, not that the screen turned. An app that fixes its own rotation does not turn.
 - Cars and TVs may ignore the settings.
 - From Android 16, large screens may ignore the orientation that an app fixes.
 - Only the first display is meant.
