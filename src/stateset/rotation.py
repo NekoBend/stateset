@@ -288,8 +288,9 @@ class RotationChange:
     changed, when one of them is no longer what `Device.set_rotation` left, and
     when the display is another one, as after folding a device: its physical size
     differs, or it is wide and was upright, or the other way round (by the size
-    that was set, when there is one). Then
-    `StateFailedError` (``changed_meanwhile``) says what they are now. The
+    that was set, when there is one). When only a size that was set is known, that
+    size is compared. Then `StateFailedError` (``changed_meanwhile``) says what the
+    settings are now. The
     settings are read right before they are written; a change by somebody else
     between the two is overwritten, as Android has no request that does both. When
     the device is folded just then, the settings of the other posture may have been

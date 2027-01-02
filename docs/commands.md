@@ -112,7 +112,7 @@ Android keeps the rotation in two system settings. With `accelerometer_rotation`
 
    `settings put system accelerometer_rotation 1; echo uiprobe-exit:$?`
 
-4. **Read again** with the request of step 1. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written. The display must be the same as in step 1: the same physical size, and still upright or still wide.
+4. **Read again** with the request of step 1. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written. The display must be the same as in step 1: the same physical size (the override size when only that is printed), and still upright or still wide.
 
 The number for a fixed rotation depends on whether the display is wide in its natural position (its width is larger than its height):
 
