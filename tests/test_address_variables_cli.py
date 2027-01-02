@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from tests.adbwire.fake_adb_server import FakeAdbServer
 
 COMMANDS = (
+    ["animations", "off"],
     ["dark-mode", "on"],
     ["font-size", "1.3"],
     ["launch", "com.example.shop"],

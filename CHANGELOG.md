@@ -46,6 +46,10 @@ change the API.
 
 ### Added
 
+- `stateset animations` turns the animations of the device `off` or `on`, or sets its
+  three factors, such as `1.0,0.5,1.0`.
+- `Device.set_animations()`; used with `with`, it puts the three settings back at the
+  end of the block.
 - `stateset font-size` sets the font size, a factor from 0.25 to 5.0.
 - `Device.set_font_size()`; used with `with`, it puts the setting back at the end of
   the block.
@@ -57,9 +61,9 @@ change the API.
   `reverse-portrait` or `reverse-landscape`, or lets it follow the device (`auto`).
 - `Device.set_rotation()`; used with `with`, it puts both rotation settings back at
   the end of the block.
-- `StateFailedError` (`state_failed`, exit code 18), raised when the rotation,
-  the dark mode or the font size cannot be read or is not changed as asked, or when the device's
-  Android does not have the dark mode asked for.
+- `StateFailedError` (`state_failed`, exit code 18), raised when the rotation, the dark
+  mode, the font size or the animations cannot be read or are not changed as asked, or
+  when the device's Android does not have the dark mode asked for.
 
 ### Changed
 

@@ -51,10 +51,11 @@ stateset imports only the standard library, adbwire, adbguest and a few modules 
 
 | Module | What it does |
 | --- | --- |
-| `stateset.device` | `stateset.Device`: `uiprobe.Device` plus the mixins for apps, the dark mode, the font size, rotation and vibration. |
+| `stateset.device` | `stateset.Device`: `uiprobe.Device` plus the mixins for the animations, apps, the dark mode, the font size, rotation and vibration. |
 | `stateset.change` | What the changes of a state share: the request, its reply and the `with` form. |
 | `stateset.darkmode` | The dark mode: the words of each Android version, the read and the change. |
 | `stateset.apps`, `stateset.launch` | Starting and stopping an app, and reading the reply of `am start`. |
+| `stateset.animations` | The animations: the three settings that are read and written. |
 | `stateset.fontsize` | The font size: the setting that is read and written, and the wait after a change. |
 | `stateset.rotation` | The rotation of the screen: the settings that are read and written, and how the reply is read. |
 | `stateset.errors` | `StateFailedError`. |
@@ -67,6 +68,6 @@ uidrive and uicrawl use names of stateset that are not public. `tests/test_promi
 
 A `Device` can be pinned (`pin=True`): it then remembers the identity of the device, and a request that changes the device goes out only while that device is proven: adb lists it, ready, under the same serial and the same transport number, and adbwire has seen nothing since the identity was last read, such as a failed request, that calls for a new read. That is not every replacement: a device that took over both the serial and the number between two requests goes unnoticed, and requests of one `Device` from several threads are not covered at all ([What the pin does not see](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md#what-the-pin-does-not-see)). A `Device` is not pinned unless you ask for it, and the command line never pins: each request then goes to whatever device has the serial at that moment ([what that means for a launch](safety.md#what-is-sent)).
 
-For the pin, a request sent through `_shell` or `_shell_text` counts as one that changes the device unless it is marked as a read. stateset marks three: the reads of the dark mode, the font size and the rotation. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey `, `settings put system `, `settings delete system `, `cmd uimode night `, `settings put system font_scale `, `settings delete system font_scale` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
+For the pin, a request sent through `_shell` or `_shell_text` counts as one that changes the device unless it is marked as a read. stateset marks four: the reads of the animations, the dark mode, the font size and the rotation. A command that starts with an entry of the floor counts even when marked: the fixed list of adbwire (`input `, `monkey ` and `am `) and what a mixin declares in `_CHANGING_PREFIXES`, here `am `, `monkey `, `settings put system `, `settings delete system `, `cmd uimode night `, `settings put system font_scale `, `settings delete system font_scale`, `settings put global ` and the start of the vibrate script. `tests/test_pin_floor.py` and `tests/test_read_only_requests.py` check this.
 
 The source of stateset opens no file and no socket and starts no process itself; adbwire, through which it reaches the device, opens the connection to the adb server and can start that server (`adb start-server`). `tests/test_offline_guard.py` checks the source of stateset; it is a review aid, not a defense against deliberate evasion.

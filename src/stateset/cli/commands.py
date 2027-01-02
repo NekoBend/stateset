@@ -1,5 +1,5 @@
-"""The commands of ``stateset``: dark-mode, font-size, launch,
-rotation and vibrate."""
+"""The commands of ``stateset``: animations, dark-mode, font-size,
+launch, rotation and vibrate."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from adbwire._json import dumps
 from adbwire.packagename import check_package
+from stateset.animations import AnimationsChange  # noqa: TC001 (an annotation)
 from stateset.apps import DEFAULT_LAUNCH_TIMEOUT
 from stateset.darkmode import DarkModeChange  # noqa: TC001 (an annotation)
 from stateset.device import Device
@@ -119,7 +120,7 @@ def _print_change(
     args: argparse.Namespace,
     device: Device,
     command: str,
-    change: RotationChange | DarkModeChange | FontSizeChange,
+    change: AnimationsChange | DarkModeChange | FontSizeChange | RotationChange,
 ) -> None:
     """Print what `command` did."""
     if args.json:
@@ -159,6 +160,17 @@ def _cmd_dark_mode(args: argparse.Namespace) -> int:
         start_server=args.start_server,
     )
     _print_change(args, device, "dark-mode", device.set_dark_mode(args.mode))
+    return 0
+
+
+def _cmd_animations(args: argparse.Namespace) -> int:
+    device = Device(
+        _single_serial(args),
+        adb_server=args.adb_server,
+        adb=args.adb,
+        start_server=args.start_server,
+    )
+    _print_change(args, device, "animations", device.set_animations(args.value))
     return 0
 
 

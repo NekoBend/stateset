@@ -1,6 +1,6 @@
 # stateset from Python
 
-`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the dark mode, the font size, the rotation of the screen and the vibration.
+`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the animations, the dark mode, the font size, the rotation of the screen and the vibration.
 
 - It is created with the same arguments as `uiprobe.Device`.
 - It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
@@ -9,6 +9,7 @@
 | --- | --- |
 | [`launch`](#starting-an-app-launch) | Starts an app and returns once it is in front. |
 | [`stop_app`](#stopping-an-app-stop_app) | Stops an app. |
+| [`set_animations`](#turning-the-animations-off-set_animations) | Turns the animations of the device off or on. |
 | [`set_dark_mode`](#setting-the-dark-mode-set_dark_mode) | Sets the dark mode of the device. |
 | [`set_font_size`](#setting-the-font-size-set_font_size) | Sets the font size of the device. |
 | [`set_rotation`](#setting-the-rotation-set_rotation) | Fixes the screen at a rotation, or lets it follow the device. |
@@ -175,6 +176,49 @@ It goes out only while the device is proven.
 ### Limits of stop_app()
 
 - The app loses any state it has not saved.
+
+## Turning the animations off: set_animations()
+
+`Device.set_animations(animations)` turns the animations of the device off or on, checks the settings and returns a `stateset.AnimationsChange`:
+
+- `before`: the value before: `"on"`, `"off"` or the three factors, such as `"1.0,0.5,1.0"`; a setting that was not there counts as 1.0.
+- `after`: the value now, the one asked for, in the same form.
+- `changed`: `False` when `before` was already the one asked for, so that no change was sent.
+
+The settings stay until somebody changes them. With `with`, they are put back at the end of the block:
+
+```python
+from stateset import Device
+
+device = Device("emulator-5554")
+with device.set_animations("off"):
+    print(device.dump().activity)
+```
+
+It is `stateset animations` (see [Turning the animations off](commands.md#turning-the-animations-off)), which has no `with` form.
+
+### Arguments of set_animations()
+
+- `animations` is a `str`: `"off"`, `"on"` or three factors with commas between them, for windows, for the change from one screen to another and for the animations of apps. Each is a plain decimal number from 0 to `stateset.MAX_ANIMATION_SCALE` (10), with at most 32 characters.
+- Another type raises `TypeError`, and another text raises `ValueError`, before the adb server is contacted.
+
+The requests are listed in [What animations reads and sends](commands.md#what-animations-reads-and-sends).
+
+### The end of an animations block
+
+- The three settings are read, written back with the texts that they had, once, in one request, and read again, also when the block raised. One that was not there becomes 1.0: when a setting is deleted, Android goes on with the factor that it had.
+- Nothing is read or sent when nothing had been changed (`changed` is `False`).
+- When one of the settings is no longer what `set_animations()` left, all three are left as they are, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- When `set_animations()` itself raised, the block is not entered and nothing is put back.
+
+### Errors of set_animations()
+
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-animations), and one more at the end of a `with` block: `changed_meanwhile`, with `before` and `before_settings` (before the block) and `after` and `after_settings` (now). At the end of a block, `before` is always the value before the block. When the settings cannot be read there before the change back, the message goes on with `; the setting of the animations was not put back`, and `details` also hold `before` and `before_settings`.
+
+`AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the setting of the animations may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
+
+On a pinned device the change and the putting back go out only on the proven transport. The limits are those of the command ([Limits of animations](commands.md#limits-of-animations)).
 
 ## Setting the dark mode: set_dark_mode()
 
