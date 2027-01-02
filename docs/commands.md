@@ -1,6 +1,6 @@
 # stateset commands
 
-`stateset` changes the state of the device: `launch` starts an app, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
+`stateset` changes the state of the device: `launch` starts an app, `dark-mode` sets the dark mode, `rotation` sets the rotation of the screen and `vibrate` makes the device vibrate once. The options that every command takes (`-s`, `--adb`, `--adb-server`, `--no-start-server`, `--json`) and the environment variables are described once, in [Options](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#options) and [Environment variables](https://github.com/NekoBend/uiprobe/blob/main/docs/commands.md#environment-variables); the exit codes are in [Output](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md#exit-codes). Error and warning lines on stderr start with `stateset:`.
 
 ## Launching an app
 
@@ -63,6 +63,81 @@ Limit: the `LaunchState:` values seen and accepted are `COLD`, `WARM`, `HOT` and
 With `--json` the result is a `uiprobe.action/1` object (see [Output formats](https://github.com/NekoBend/uiprobe/blob/main/docs/output.md)); `restart` is always written.
 
 `stateset launch` stops the app only with `--restart`. A pressing crawl of [uicrawl](https://github.com/NekoBend/uicrawl) has the opposite default.
+
+## Setting the dark mode
+
+`stateset dark-mode MODE` sets the dark mode of the selected device. It needs Android 10 (API 29) or newer. Any other value is a usage error (exit 2) before the adb server is contacted.
+
+| `MODE` | Meaning | From |
+| --- | --- | --- |
+| `on` | dark | Android 10 (API 29) |
+| `off` | light | Android 10 (API 29) |
+| `auto` | dark from sunset to sunrise | Android 10 (API 29) |
+| `schedule` | dark between the two times that are set on the device | Android 11 (API 30) |
+| `bedtime` | dark during the bedtime that is set on the device | Android 13 (API 33) |
+
+`schedule` and `bedtime` are there so that a device that had them before can be put back. The times themselves are not changed.
+
+```console
+$ stateset -s emulator-5554 dark-mode on
+dark-mode: off -> on
+to put it back: stateset -s emulator-5554 --adb-server tcp:127.0.0.1:5037 dark-mode off
+$ stateset -s emulator-5554 dark-mode on
+dark-mode: on (no change)
+```
+
+The dark mode stays until somebody changes it. The command that puts it back is built as for [`rotation`](#setting-the-rotation).
+
+With `--json` the result is `{"schema": "uiprobe.action/1", "action": "dark-mode", "before": "off", "after": "on", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are values of the table above. `changed` is `false` when the device already had the one asked for.
+
+### What dark-mode reads and sends
+
+1. **Read** the API level and the present dark mode in one request:
+
+   `getprop ro.build.version.sdk; echo uiprobe-exit:$?; cmd uimode night; echo uiprobe-exit:$?`
+
+   Below API 29, or when this Android does not have `MODE`, it stops here. Otherwise both commands must end with exit status 0, and the second must print one line, `Night mode: ` and a word of the table below that this API level has. Anything else stops here too, and nothing that changes the device is sent.
+
+2. **Compare.** When the dark mode is already the one asked for, no change is sent.
+3. **Change**, in one request that is sent once and never resent, with Android's word for `MODE`:
+
+   `cmd uimode night WORD; echo uiprobe-exit:$?`
+
+4. **Read again** with the request of step 1. The dark mode must be the one asked for, and the API level the same as before. Android reports success also when it refused the change, so this read decides.
+
+| `MODE` | Android's `WORD` |
+| --- | --- |
+| `on` | `yes` |
+| `off` | `no` |
+| `auto` | `auto` |
+| `schedule` | `custom` on API 30 to 32, `custom_schedule` from API 33 |
+| `bedtime` | `custom_bedtime` |
+
+### Errors of dark-mode
+
+It exits with 18 (`state_failed`, `details.state` `dark-mode`) in these cases:
+
+| `details.reason` | Meaning | Extra details |
+| --- | --- | --- |
+| `unsupported` | This Android does not have the dark mode or the value asked for. Nothing that changes the device was sent. | `api_level` |
+| `unreadable_before` | The dark mode could not be read. Nothing that changes the device was sent. | `output` |
+| `unreadable_after` | The change was sent, and the dark mode could not be read after it. The device may have changed. | `before`, `output` |
+| `not_changed` | The change was sent, and the dark mode read after it is not the one asked for, or a device of another API level answered with a dark mode that can be read. | `before`, `after`; `output` when the change did not report success. For another API level instead of `output`: `before_api_level`, `after_api_level` |
+
+`before`, `after` and `output` are as in [Errors of rotation](#errors-of-rotation), with the values of `MODE`.
+
+Connection and device errors keep their own codes. When one came while or after the change was sent, the message goes on with `; the dark mode may have changed` and what it was at first, and `details` also hold `state` `dark-mode`, `before` and `may_have_changed` `true`. Without `may_have_changed`, no change was sent.
+
+### Limits of dark-mode
+
+- Exit 0 means that the setting read is the one asked for, not that the screen is dark or light. An app that has no dark look stays light.
+- While battery saver is on, the device stays dark also with `off`.
+- With `auto`, `schedule` and `bedtime`, Android can wait with the new look until the screen is off.
+- An app that is open can build its screen anew when the look changes.
+- Android 10 refuses the change until the device's first setup is finished (`not_changed`).
+- Cars are not meant: Android may not keep the setting there.
+- When another device takes over the serial while the command runs, for example another emulator on the same port, stateset notices it only by another API level.
+- It was tried on emulators (Android 16 and 17, and the refusal on 7.0), not on a phone. What holds for Android 10 to 15 was read from Android's source.
 
 ## Setting the rotation
 
@@ -148,6 +223,7 @@ Connection and device errors keep their own codes. When it came while or after t
 - A foldable keeps the rotation for each posture (seen on an emulator with Android 17). A change reaches only the present posture, and folding or unfolding applies what holds for the other one. Set the rotation again after folding or unfolding, and put it back in each posture in which you changed it.
 - stateset sees that a device was folded or unfolded by the size of the display, and only when it reads. A device that was folded and unfolded again between two reads is not noticed, and a change sent just then may have reached the other posture.
 - Android can write 0 into `user_rotation` once more by itself, shortly after it was set to 0 or deleted (seen on emulators, with Android 16 and on a foldable with 17, up to about 0.7 seconds later). That overwrites a change sent in between. So stateset waits one second after it has written 0 there or deleted a setting, and reads only then. It cannot do this for 0 that somebody else wrote: when another program did so right before, the change can be lost, although exit 0 was right when the settings were read.
+- When you stopped a change with an interrupt, or its reply was lost, that second may not be over. Leave a second before you set the rotation again.
 - Going back to `auto` does not put back the number that `user_rotation` held before.
 - `landscape` and `reverse-landscape` (on a wide display `portrait` and `reverse-portrait`) follow Android's default for the numbers 1 and 3. A device can be configured with the two swapped.
 - It was tried on emulators (Android 7.0, 16, 17 and a foldable with 17), not on a phone, a tablet that is built wide, or an app that fixes its rotation.

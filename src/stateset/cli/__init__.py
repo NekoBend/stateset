@@ -1,4 +1,4 @@
-"""The ``stateset`` command line: launch, rotation and vibrate.
+"""The ``stateset`` command line: dark-mode, launch, rotation and vibrate.
 
 Results go to stdout; progress and warnings go to stderr, each line starting
 with ``stateset:``. With ``--json`` every failure is one ``uiprobe.error/1``
@@ -14,7 +14,12 @@ import argparse  # noqa: TC003 (the handlers take the parsed namespace)
 # typing.get_type_hints() resolves the annotations of the public API.
 from collections.abc import Callable, Sequence  # noqa: TC003
 
-from stateset.cli.commands import _cmd_launch, _cmd_rotation, _cmd_vibrate
+from stateset.cli.commands import (
+    _cmd_dark_mode,
+    _cmd_launch,
+    _cmd_rotation,
+    _cmd_vibrate,
+)
 from stateset.cli.parser import PROGRAM, _build_parser
 from uiprobe._clishared import _main as _main_program
 from uiprobe._clishared import _Program
@@ -23,6 +28,7 @@ from uiprobe._clishared import _run as _run_program
 __all__ = ["main", "run"]
 
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "dark-mode": _cmd_dark_mode,
     "launch": _cmd_launch,
     "rotation": _cmd_rotation,
     "vibrate": _cmd_vibrate,

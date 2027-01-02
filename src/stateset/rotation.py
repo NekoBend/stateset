@@ -19,18 +19,25 @@ defaults; a device can be configured with them the other way round.
 
 from __future__ import annotations
 
-import contextlib
 import re
 
 # Imported at run time, not only for type checking, so that
 # typing.get_type_hints() resolves the annotations of the public API.
 from collections.abc import Callable  # noqa: TC003
-from typing import Final, NamedTuple, Self
+from typing import Final, NamedTuple
 
 from adbwire.errors import AdbwireError
-from adbwire.failure import _EXIT_SUFFIX, EXIT_MARKER, _escaped, _lines
+from adbwire.failure import _EXIT_SUFFIX, _escaped, _lines
+from stateset.change import (
+    _DONE,
+    _ChangeMixin,
+    _may_have_changed,
+    _not_put_back,
+    _sections,
+    _StateChange,
+    _succeeded,
+)
 from stateset.errors import StateFailedError
-from stateset.state import _StateSetState
 
 AUTO: Final = "auto"
 
@@ -69,9 +76,6 @@ _READ_COMMAND: Final = (
 # sent in between. Seen on emulators, with Android 16 and on a foldable with 17, up
 # to about 0.7 seconds later.
 _SETTLE: Final = 1.0
-
-
-_DONE: Final = EXIT_MARKER + "0"
 
 
 _SIZE_LINE: Final = re.compile(
@@ -131,23 +135,6 @@ def _check_rotation(rotation: object) -> str:
         msg = f"rotation must be one of {', '.join(ROTATIONS)}, not {shown}"
         raise ValueError(msg)
     return word
-
-
-def _sections(text: str) -> list[list[str]] | None:
-    """The lines that each command of `_READ_COMMAND` printed, or None when the
-    reply is cut or a command did not end with 0."""
-    *lines, rest = _lines(text)
-    found: list[list[str]] = []
-    section: list[str] = []
-    for line in lines:
-        if line == _DONE:
-            found.append(section)
-            section = []
-        elif line.startswith(EXIT_MARKER):
-            return None
-        else:
-            section.append(line)
-    return None if rest or section else found
 
 
 def _setting(lines: list[str], highest: int) -> tuple[int | None] | None:
@@ -226,11 +213,6 @@ def _restore_command(old: _Settings) -> str:
     return " && ".join(commands) + _EXIT_SUFFIX
 
 
-def _succeeded(answer: str) -> bool:
-    """Whether the reply of a change ends with the exit status 0."""
-    return _lines(answer)[-2:] == [_DONE, ""]
-
-
 def _is_back(now: _Settings, old: _Settings, answer: str) -> bool:
     """Whether `now` is `old` after both were written back with this `answer`.
 
@@ -281,7 +263,14 @@ def _described(read: _Read) -> str:
     return f"{read.word} ({settings})"
 
 
-class RotationChange:
+def _first(before: _Read) -> tuple[str, dict[str, object], str]:
+    """The state, its details and its words for an error that has others."""
+    details: dict[str, object] = {"state": "rotation", "before": before.word}
+    details["before_settings"] = before.settings.shown()
+    return "the rotation", details, _described(before)
+
+
+class RotationChange(_StateChange):
     """What `Device.set_rotation` did; with ``with`` it puts the old one back.
 
     Attributes:
@@ -310,44 +299,10 @@ class RotationChange:
     putting back comes first.
     """
 
-    def __init__(
-        self, before: str, after: str, restore: Callable[[], None] | None
-    ) -> None:
-        self.before = before
-        self.after = after
-        self.changed = restore is not None
-        self._restore = restore
-
-    def __repr__(self) -> str:
-        return (
-            f"RotationChange(before={self.before!r}, after={self.after!r},"
-            f" changed={self.changed!r})"
-        )
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(
-        self,
-        kind: type[BaseException] | None,
-        error: BaseException | None,
-        traceback: object,
-    ) -> None:
-        restore, self._restore = self._restore, None
-        if restore is None:
-            return
-        if error is None:
-            restore()
-            return
-        try:
-            restore()
-        except Exception as failure:  # noqa: BLE001 - also one of a caller's pin watch
-            # An exception class can refuse the note; its error still goes on.
-            with contextlib.suppress(Exception):
-                error.add_note(f"putting the rotation back failed: {failure}")
+    _name = "the rotation"
 
 
-class _RotationMixin(_StateSetState):
+class _RotationMixin(_ChangeMixin):
     """Setting the rotation of the screen."""
 
     # How the commands this mixin sends that change the device start (see
@@ -442,27 +397,6 @@ class _RotationMixin(_StateSetState):
             raise _state_failed("unreadable_before", msg, output=reply)
         return read
 
-    def _send_rotation(self, command: str, sent: list[str]) -> str:
-        """Send `command` once, as a request that changes the device; it is put
-        into `sent` right before it is written to the connection, so an error of
-        that writing counts as one that came after it."""
-
-        def noting(guard: Callable[[], None]) -> Callable[[], None]:
-            def before_send() -> None:
-                guard()  # refuses by raising
-                sent.append(command)
-
-            return before_send
-
-        raw = self._call(
-            lambda pin, guard: self._client.shell(
-                self.serial, command, **pin, **self._extras(noting(guard))
-            ),
-            strict=True,
-            changing=True,
-        )
-        return raw.decode("utf-8", errors="replace")
-
     def _change_rotation(
         self,
         command: str,
@@ -482,7 +416,7 @@ class _RotationMixin(_StateSetState):
         name = "the change back" if back else "the change"
         sent: list[str] = []
         try:
-            answer = self._send_rotation(command, sent)
+            answer = self._send_change(command, sent)
             if not _succeeded(answer):
                 self._doubt(StateFailedError("the change did not report success"))
             if settle:
@@ -490,9 +424,9 @@ class _RotationMixin(_StateSetState):
             reply = self._rotation_reply()
         except AdbwireError as error:
             if sent:
-                raise _may_have_changed(error, before, back=back) from error
+                raise _may_have_changed(error, *_first(before), back=back) from error
             if back:
-                raise _not_put_back(error, before) from error
+                raise _not_put_back(error, *_first(before)) from error
             raise
         after = _parse(reply)
         if after is None:
@@ -530,7 +464,7 @@ class _RotationMixin(_StateSetState):
         try:
             now = self._read_rotation_before()
         except AdbwireError as error:
-            raise _not_put_back(error, before) from error
+            raise _not_put_back(error, *_first(before)) from error
         if now.settings != left:
             msg = (
                 "the rotation was changed meanwhile and is left as it is:"
@@ -553,24 +487,3 @@ class _RotationMixin(_StateSetState):
             settle=old.fixed == 0 or None in old,
             back=True,
         )
-
-
-def _not_put_back[E: AdbwireError](error: E, before: _Read) -> E:
-    """Return `error`, which came before anything was written back."""
-    details = {**error.details, "state": "rotation", "before": before.word}
-    details["before_settings"] = before.settings.shown()
-    msg = (
-        f"{error.message}; the rotation was not put back:"
-        f" at first it was {_described(before)}"
-    )
-    return type(error)(msg, details=details)
-
-
-def _may_have_changed[E: AdbwireError](error: E, before: _Read, *, back: bool) -> E:
-    """Return `error`, which came after the change was sent."""
-    details = {**error.details, "state": "rotation", "before": before.word}
-    details["before_settings"] = before.settings.shown()
-    details["may_have_changed"] = True
-    what = "may or may not have been put back" if back else "may have changed"
-    msg = f"{error.message}; the rotation {what}: at first it was {_described(before)}"
-    return type(error)(msg, details=details)

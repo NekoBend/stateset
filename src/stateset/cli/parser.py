@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 import stateset
+from stateset.darkmode import DARK_MODES
 from stateset.rotation import ROTATIONS
 from stateset.vibrate import DEFAULT_VIBRATE_MS, MAX_VIBRATE_MS
 from uiprobe._clishared import _add_common_options, _new_parser, _Parser, _UsageError
@@ -15,6 +16,39 @@ if TYPE_CHECKING:
 
 # The name of the program: the start of its usage, error and warning lines.
 PROGRAM: Final = "stateset"
+
+
+def _add_dark_mode_parser(add_parser: Callable[..., _Parser]) -> None:
+    dark_mode = add_parser(
+        "dark-mode",
+        allow_abbrev=False,
+        help="set the dark mode of the device",
+        description=(
+            "Set the dark mode of the device, from Android 10 on: on, off, auto"
+            " (dark from sunset to sunrise), schedule (dark between the two times"
+            " set on the device, from Android 11 on) or bedtime (dark during the"
+            " device's bedtime, from Android 13 on). stateset reads the API level"
+            " and the present value (cmd uimode night), sends the change once with"
+            " the same command, and reads the value again. When it is already the"
+            " one asked for, it sends no change. It stays until somebody changes"
+            " it; after a change the text output names the command that puts it"
+            " back. Exit 18 (state_failed) when this Android does not have the"
+            " value or the present one cannot be read (nothing is changed then),"
+            " or when the value cannot be read after the change, is not the one"
+            " asked for, or comes from a device of another API level."
+            " Exit 0 means that the value read is the one asked for,"
+            " not that the screen is dark or light: an app can have no dark look,"
+            " battery saver keeps the device dark, and with auto, schedule and"
+            " bedtime Android can wait with the new look until the screen is off."
+        ),
+    )
+    _add_common_options(dark_mode, in_command=True)
+    dark_mode.add_argument(
+        "mode",
+        metavar="MODE",
+        choices=DARK_MODES,
+        help=f"one of {', '.join(DARK_MODES)}",
+    )
 
 
 def _add_launch_parser(add_parser: Callable[..., _Parser]) -> None:
@@ -152,10 +186,11 @@ def _vibrate_ms(text: str) -> int:
 
 
 def _build_parser() -> _Parser:
-    """Return the parser of the `stateset` program: ``launch``, ``rotation`` and
-    ``vibrate``."""
+    """Return the parser of the `stateset` program: ``dark-mode``, ``launch``,
+    ``rotation`` and ``vibrate``."""
     parser = _new_parser(PROGRAM, stateset.__version__)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    _add_dark_mode_parser(commands.add_parser)
     _add_launch_parser(commands.add_parser)
     _add_rotation_parser(commands.add_parser)
     _add_vibrate_parser(commands.add_parser)

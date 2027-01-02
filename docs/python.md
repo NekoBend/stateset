@@ -1,6 +1,6 @@
 # stateset from Python
 
-`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the rotation of the screen and the vibration.
+`stateset.Device` is `uiprobe.Device` (every read, see [Python API](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md)) plus starting and stopping an app, the dark mode, the rotation of the screen and the vibration.
 
 - It is created with the same arguments as `uiprobe.Device`.
 - It has no clipboard method: the clipboard helper is used only by `uidrive.Device.paste_text`.
@@ -9,6 +9,7 @@
 | --- | --- |
 | [`launch`](#starting-an-app-launch) | Starts an app and returns once it is in front. |
 | [`stop_app`](#stopping-an-app-stop_app) | Stops an app. |
+| [`set_dark_mode`](#setting-the-dark-mode-set_dark_mode) | Sets the dark mode of the device. |
 | [`set_rotation`](#setting-the-rotation-set_rotation) | Fixes the screen at a rotation, or lets it follow the device. |
 | [`vibrate`](#making-the-device-vibrate-vibrate) | Makes the device vibrate once. |
 
@@ -173,6 +174,50 @@ It goes out only while the device is proven.
 ### Limits of stop_app()
 
 - The app loses any state it has not saved.
+
+## Setting the dark mode: set_dark_mode()
+
+`Device.set_dark_mode(mode)` sets the dark mode of the device, checks it and returns a `stateset.DarkModeChange`:
+
+- `before`: the dark mode before.
+- `after`: the dark mode now, the one asked for.
+- `changed`: `False` when `before` was already the one asked for, so that no change was sent.
+
+The dark mode stays until somebody changes it. With `with`, the old one is set again at the end of the block:
+
+```python
+from stateset import Device
+
+device = Device("emulator-5554")
+with device.set_dark_mode("on"):
+    print(device.dump().activity)
+```
+
+It is `stateset dark-mode` (see [Setting the dark mode](commands.md#setting-the-dark-mode)), which has no `with` form.
+
+### Arguments of set_dark_mode()
+
+- `mode` is one of `stateset.DARK_MODES`: `on`, `off`, `auto`, `schedule` or `bedtime` ([what each means, and from which Android on](commands.md#setting-the-dark-mode)).
+- A value that is not a `str` (`True` too) raises `TypeError`, and another text raises `ValueError`, before the adb server is contacted.
+
+The requests are listed in [What dark-mode reads and sends](commands.md#what-dark-mode-reads-and-sends).
+
+### The end of a dark mode block
+
+- The dark mode is read, set to the old one, once, and read again, also when the block raised.
+- Nothing is read or sent when nothing had been changed (`changed` is `False`).
+- When the dark mode is no longer the one that `set_dark_mode()` left, or when a device of another API level answers with a dark mode that can be read, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- Another device that took over the serial in the block is noticed only by its API level: another one of the same level gets the change back when it has the dark mode that was set. A [pinned](https://github.com/NekoBend/uiprobe/blob/main/docs/python.md#what-the-pin-does-not-see) `Device` notices more.
+- When `set_dark_mode()` itself raised, the block is not entered and nothing is put back.
+
+### Errors of set_dark_mode()
+
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-dark-mode), and one more at the end of a `with` block: `changed_meanwhile`, with `before` (before the block) and `after` (now), and for another API level also `before_api_level` and `after_api_level`. There, `before` is always the dark mode before the block. When it cannot be read there before the change back, the message goes on with `; the dark mode was not put back`, and `details` also hold `before`.
+
+`AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the dark mode may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
+
+On a pinned device the change and the putting back go out only on the proven transport. The limits are those of the command ([Limits of dark-mode](commands.md#limits-of-dark-mode)).
 
 ## Setting the rotation: set_rotation()
 
