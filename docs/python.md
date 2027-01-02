@@ -27,7 +27,7 @@ All arguments are checked before the adb server is contacted.
   - It must be a `str` (`TypeError` otherwise). A subclass is used as a plain `str` with the same text.
   - It must follow the Android package rule (`ValueError` otherwise; see [Launching an app](commands.md#launching-an-app)).
 - `restart`: a bool (`TypeError` otherwise).
-- `timeout`: a number of seconds from 0 to 600.
+- `timeout`: an `int` or `float` (a subclass too) of seconds from 0 to 600.
   - Another type, a bool included, raises `TypeError`; a value outside the range raises `ValueError`.
   - The value checked and used is the one the base `int` or `float` type gives.
 
@@ -104,23 +104,23 @@ A launch that cannot be confirmed raises `LaunchFailedError` (`launch_failed`, e
 
 | reason | when | extra details |
 | --- | --- | --- |
-| `launcher_unreadable` | The launcher activity cannot be read. Nothing was sent, or, with `force_stopped` `True`, the app was force-stopped and not started. | `output`: the first line that is not blank, stripped, cut to 200 characters and escaped. `force_stopped`. |
-| `stop_failed` | The stop did not succeed. The start was not sent. | `exit_status` or `output` when known. |
+| `launcher_unreadable` | The launcher activity cannot be read. No stop and no start was sent, or, with `force_stopped` `True`, the app was force-stopped and not started. | `output`: the first line that is not blank, stripped, cut to 200 characters and escaped. `force_stopped` `True` only when the second read failed, after the stop. |
+| `stop_failed` | The reply does not confirm the stop. The app may have been stopped all the same. The start was not sent. | `exit_status` and `output`, each when known. |
 | `start_failed` | An `Error` line or a non-zero status. The app may still have started. | `output`; `exit_status` when not 0. |
 | `other_activity` | A reply that is a success in every other way names an activity of another app, or of the system owner `android` such as its chooser `android/com.android.internal.app.ResolverActivity`, and the app was still not in front after the wait. The app may still have started. | `output`; `activity`, escaped. |
-| `unexpected_output` | The reply is not as required. The app may still have started. | `output`: the line at fault or else the first line that is not blank, cut to 200 characters and escaped. |
+| `unexpected_output` | The reply has no `Error` line and no non-zero status, but is not as required in another way, or it holds a control character. The app may still have started. | `output`: the line at fault or else the first line that is not blank, cut to 200 characters and escaped. |
 | `start_timeout` | The reply did not come. Whether the app started is unknown; it may still have started. | `timeout`: the silence allowed. |
-| `not_in_front` | The app did not come to the front in time. The app may still have started. | `foreground` and `timeout`. |
+| `not_in_front` | The reply is a success that names the package, but the app did not come to the front in time. The app may still have started. | `foreground` and `timeout`. |
 
 Other errors:
 
 | error | when |
 | --- | --- |
-| `TypeError` | `package` is not a `str`, `restart` is not a bool, or `timeout` is not a number. |
+| `TypeError` | `package` is not a `str`, `restart` is not a bool, or `timeout` is not an `int` or `float` (a bool is refused too). |
 | `ValueError` | `package` does not follow the Android package rule, or `timeout` is outside 0 to 600. |
 | `AdbServerUnavailableError` with `start_skipped` `in_launch` | The adb server is gone. |
-| `AdbError` with `reason` `launch_interrupted` | A read of the app in front swallowed the error of a failed request (see below). |
-| `DeviceNotFoundError` with `pin_not_proven` or `device_changed` | Pinned device only (see step 3 and below). |
+| `AdbError` with `reason` `launch_interrupted` | A read of the app in front swallowed the error of a failed request (see [Requests and failures during launch()](#requests-and-failures-during-launch)). |
+| `DeviceNotFoundError` with `pin_not_proven` or `device_changed` | Pinned device only (see step 3 and [launch() on a pinned device](#launch-on-a-pinned-device)). |
 
 Other device errors propagate unchanged, apart from the `force_stopped` detail of step 3.
 
@@ -128,7 +128,7 @@ Other device errors propagate unchanged, apart from the `force_stopped` detail o
 
 - On a device that is not pinned (as `stateset launch` uses), each request selects the device by its serial.
 - No request of a launch starts an adb server. It uses only the server that is there (`AdbServerUnavailableError` with `start_skipped` `in_launch` when it is gone).
-- After its first request, a request that fails ends the launch at once, so nothing more is sent. It ends with the error of that request, or, when a read of the app in front swallowed it, with `AdbError` whose `reason` is `launch_interrupted`.
+- After its first request, a request that fails ends the launch at once, so nothing more is sent. It ends with the error of that request, or, when a read of the app in front swallowed it, with `AdbError` whose `reason` is `launch_interrupted`. Only on a pinned device can the wait that proves it again still send reads before the launch ends ([launch() on a pinned device](#launch-on-a-pinned-device)).
 
 ### launch() on a pinned device
 
@@ -145,7 +145,7 @@ A pinned device keeps its pin's rule.
 
 ### Limits of launch()
 
-- Accepted limit: if the device behind the serial is replaced between the launcher read and the start, the start uses the component read just before. It fails, or opens that component of the same package on the new device.
+- Accepted limit, on a device that is not pinned: if the device behind the serial is replaced between the launcher read and the start, the start uses the component read just before. It fails, or opens that component of the same package on the new device.
 
 ## Stopping an app: stop_app()
 
@@ -157,7 +157,7 @@ Stops an app and returns `None`. It is the first half of `launch(package, restar
 
 ### Arguments of stop_app()
 
-- `package` follows the rule of `launch`. It is checked before the adb server is contacted.
+- `package` follows the rule of `launch` ([Arguments of launch()](#arguments-of-launch)). It is checked before the adb server is contacted.
 
 ### What stop_app() sends
 
@@ -178,7 +178,7 @@ No launcher activity is read, so it also stops an app that has none.
 
 | reason | when | extra details |
 | --- | --- | --- |
-| `stop_failed` (`LaunchFailedError`) | The device does not report exit status 0 with no other output. The app may have been stopped all the same. | `package`; `exit_status` or `output` when known. |
+| `stop_failed` (`LaunchFailedError`) | The device does not report exit status 0 with no other output. The app may have been stopped all the same. | `package`; `exit_status` and `output`, each when known. |
 
 ### stop_app() on a pinned device
 
@@ -234,7 +234,9 @@ Anything else is a failure: a vibrate command that does not report success, outp
 
 ### Errors of vibrate()
 
-`InputFailedError` when no vibrate command runs:
+Every `InputFailedError` has the `details` `command` (`vibrate`), `duration_ms` and `reason`.
+
+When the device reports that it ran no vibrate command:
 
 | reason | when | extra details |
 | --- | --- | --- |
@@ -242,19 +244,19 @@ Anything else is a failure: a vibrate command that does not report success, outp
 | `api_level_unknown` | The level is any other value that cannot be used (see step 1). | - |
 | `duration_over_limit` | API 26 to 28 and `ms` is over 200. | `api_level`, `max_duration_ms` (200) |
 
-A reply that does not count as success raises `InputFailedError` with these `details`:
-
-- `command` `vibrate`;
-- `duration_ms`;
-- `api_level`, only when the reply starts with the line of a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less);
-- `output`, only when there is text that is not blank;
-- the `reason` of an input failure:
+For any other reply that does not count as success:
 
 | reason | when | extra details |
 | --- | --- | --- |
-| `exit_status` | Only when the last line is `uiprobe-exit:N` with N from 1 to 255 written without leading zeros. | `exit_status`, the N |
-| `no_exit_status` | Nothing followed the level line, or the reply was cut before its last line feed. | - |
-| `unexpected_output` | Any other reply that does not count as success, and every reply over 65536 characters. | For a reply over 65536 characters: only the reply's start in `output` (when that start is not blank) and no `api_level`. |
+| `exit_status` | The level line of a level at which the request runs a vibrate command comes first, and the last line is `uiprobe-exit:N` with N from 1 to 255 written without leading zeros. | `exit_status`, the N |
+| `no_exit_status` | The reply is empty. Or nothing complete follows the level line of a level at which the request runs a vibrate command, or the reply is cut before its last line feed after such a line. | - |
+| `unexpected_output` | Every other reply, and every reply over 65536 characters. | - |
+
+In this second table:
+
+- `api_level` is there only when the reply starts with the line of a level from 26 to 999 at which the request runs a vibrate command (on API 26 to 28 only for 200 ms or less).
+- `output` is there only when there is text that is not blank.
+- For a reply over 65536 characters, `output` holds only the reply's start (when that start is not blank), and there is no `api_level`.
 
 [Making the device vibrate](commands.md#making-the-device-vibrate) has more on each of them.
 
