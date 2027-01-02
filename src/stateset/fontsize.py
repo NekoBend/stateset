@@ -4,7 +4,8 @@ Android keeps it in the system setting ``font_scale``: a factor, 1.0 when it was
 never set. Read from Android's source (API 24 to 37): when the factor changes,
 Android applies it and then writes it into ``font_scale`` once more by itself,
 with the present list of languages into ``system_locales``. It keeps the factor
-as a 32-bit float, and it refuses one outside 0.25 to 5.0.
+as a 32-bit float, and API 36 and 37 refuse one outside 0.25 to 5.0;
+API 24 takes it.
 """
 
 from __future__ import annotations
@@ -179,7 +180,7 @@ def _fault(now: _Read, wanted: _Read) -> str:
     if wanted.text is not None and now.text is None:
         return "the setting is not there"
     if wanted.text is None and now.size == _DEFAULT:
-        return "the device did not say that it deleted the setting"
+        return "the deletion was not confirmed"
     return "the font size is not the one asked for"
 
 
@@ -249,9 +250,9 @@ class _FontSizeMixin(_ChangeMixin):
         """Set the font size of the device and check the setting.
 
         `size` is the factor to the normal size, from `MIN_FONT_SIZE` (0.25) to
-        `MAX_FONT_SIZE` (5.0), the range that Android takes; 1.0 is the normal
-        size. Android keeps it as a 32-bit float, about seven digits: two sizes
-        that are the same one count as the same.
+        `MAX_FONT_SIZE` (5.0), the range that newer Android versions take; 1.0
+        is the normal size. Android keeps it as a 32-bit float, about seven
+        digits: two sizes that are the same one count as the same.
 
         It stays so until somebody changes it. With ``with`` the setting is put
         back at the end (see `FontSizeChange`)::
@@ -279,7 +280,7 @@ class _FontSizeMixin(_ChangeMixin):
             StateFailedError: The font size could not be read before
                 (``unreadable_before``, no change sent) or after the change
                 (``unreadable_after``), or it is not the one asked for after it
-                (``not_changed``).
+                or the setting is gone (``not_changed``).
             AdbError: The adb protocol or a command failed. When it came
                 while or after the change was sent, the message says that the
                 font size may have changed, and ``details`` hold

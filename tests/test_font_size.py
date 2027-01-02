@@ -11,6 +11,7 @@ import math
 import shlex
 import struct
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -165,10 +166,10 @@ def test_a_size_with_many_digits_is_kept_as_android_rounds_it(fake_adb, waits, s
 
 def test_every_size_that_is_written_is_the_same_32_bit_float() -> None:
     for number in range(400):
-        size = min(0.25 + number * 4.75 / 399 + 1e-9, 5.0)
+        size = min(0.25 + number * 4.75 / 399 + 1e-9, 5.0) if number else 1 + 2**-24
         kept = _check_font_size(size)
         assert struct.pack("f", kept) == struct.pack("f", size)
-        assert str(kept) == as_android_writes(str(size))
+        assert str(kept) == as_android_writes(str(Decimal(size)))
 
 
 # Between 1.0 and the next 32-bit float stands 1.000000059604644775390625.
@@ -257,6 +258,7 @@ UNREADABLE = {
     "failed": b"1.0\nuiprobe-exit:1\n",
     "two-lines": b"1.0\n1.3\nuiprobe-exit:0\n",
     "cut": b"1.0\nuiprobe-exit:0",
+    "33-characters": b"1." + b"0" * 31 + b"\nuiprobe-exit:0\n",
 }
 
 
@@ -457,8 +459,8 @@ def test_a_1_after_a_deletion_needs_the_word_of_the_device(
     with pytest.raises(StateFailedError) as info, change:
         pass
     assert info.value.message == (
-        "the change back was sent, but the device did not say that it deleted the"
-        " setting: now 1.0, at first it was 1.0 (not set)"
+        "the change back was sent, but the deletion was not confirmed:"
+        " now 1.0, at first it was 1.0 (not set)"
     )
     assert info.value.details["reason"] == "not_changed"
     assert info.value.details["before_settings"] == {"font_scale": None}
@@ -639,8 +641,6 @@ def test_cli_json(capsys, fake_adb):
             "large",
             "",
             "+1",
-            "1.",
-            ".85",
         ),
         *(
             "1.",

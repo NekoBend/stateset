@@ -141,7 +141,7 @@ Connection and device errors keep their own codes. When one came while or after 
 
 ## Setting the font size
 
-`stateset font-size SIZE` sets the font size of the selected device. `SIZE` is the factor to the normal size: a plain decimal number from 0.25 to 5.0, the range that Android takes, with at most 32 characters and a digit before and after the point. `1.0` is the normal size. Anything else is a usage error (exit 2) before the adb server is contacted:
+`stateset font-size SIZE` sets the font size of the selected device. `SIZE` is the factor to the normal size: a plain decimal number from 0.25 to 5.0, the range that newer Android versions take, with at most 32 characters. When it has a decimal point, a digit stands on each side. `1.0` is the normal size. Anything else is a usage error (exit 2) before the adb server is contacted:
 
 ```console
 $ stateset -s emulator-5554 font-size 1.3
@@ -184,7 +184,7 @@ It exits with 18 (`state_failed`, `details.state` `font-size`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The font size could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the font size could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the font size read after it is not the one asked for, or the setting is gone. At the end of a `with` block in Python also: the setting reads 1.0, but the device did not say that it deleted it. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
+| `not_changed` | The change was sent, and the font size read after it is not the one asked for, or the setting is gone. At the end of a `with` block in Python also: the setting reads 1.0, but its deletion was not confirmed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
 
 `before` and `after` are numbers, 1.0 when the setting is not set. `before_settings` and `after_settings` hold `font_scale` as a number, `null` when not set. `output` is as in [Errors of rotation](#errors-of-rotation).
 
@@ -196,6 +196,8 @@ Connection and device errors keep their own codes. When one came while or after 
 - An app that is open can build its screen anew when the font size changes.
 - Android also saves the present list of languages in the setting `system_locales`. The language stays; only a list that somebody had written there for the next restart is lost.
 - On a device where the font size was never set, the printed command leaves the setting at 1.0, which looks the same.
+- Android 7.0 also takes a size outside 0.25 to 5.0 (16 and 17 refuse it). When another program wrote such a size, stateset cannot read it (`unreadable_before`) and does not change it; `adb shell settings put system font_scale 1.0` does.
+- It was tried on emulators (Android 7.0, 16 and 17), not on a phone.
 - When you stopped a change with an interrupt, or its reply was lost, Android may still write the setting once more. Leave a second before you set the font size again.
 - When another device takes over the serial while the command runs, for example another emulator on the same port, stateset does not notice it.
 
