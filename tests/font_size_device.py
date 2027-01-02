@@ -28,8 +28,9 @@ WRITE = re.compile(
 def as_android_writes(text: str) -> str:
     """The factor as Java prints a 32-bit float: the shortest text for it."""
     wanted = struct.pack("f", float(text))
+    (kept,) = struct.unpack("f", wanted)
     for digits in range(1, 10):
-        short = f"{float(text):.{digits}g}"
+        short = f"{kept:.{digits}g}"
         if struct.pack("f", float(short)) == wanted:
             return str(float(short))
     raise AssertionError(text)
@@ -96,7 +97,8 @@ class FontSizeAndroid(FakeAndroid):
 
     def _write_font(self, command: str, text: str | None) -> bytes | Reset:
         with self._lock:
-            out = "Deleted 1 rows\n" if text is None else ""
+            there = int(self.font is not None)
+            out = f"Deleted {there} rows\n" if text is None else ""
             if not self.write_ignored:
                 self.font = text
             reply = f"{out}uiprobe-exit:0\n".encode()

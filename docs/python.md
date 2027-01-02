@@ -225,7 +225,7 @@ On a pinned device the change and the putting back go out only on the proven tra
 `Device.set_font_size(size)` sets the font size of the device, checks the setting and returns a `stateset.FontSizeChange`:
 
 - `before`: the font size before, a `float`; 1.0 when it was not set.
-- `after`: the font size now, the one asked for.
+- `after`: the font size now, the one asked for as Android keeps it: a 32-bit float, so `1.123456789` becomes `1.1234568`.
 - `changed`: `False` when `before` was already the one asked for, so that no change was sent.
 
 The font size stays until somebody changes it. With `with`, the setting is put back at the end of the block:
@@ -249,16 +249,16 @@ The requests are listed in [What font-size reads and sends](commands.md#what-fon
 
 ### The end of a font size block
 
-- The setting is read, written back as it was, once, and read again, also when the block raised. A setting that was not set is deleted again; Android can then write 1.0 into it by itself, which counts as put back.
+- The setting is read, written back as it was, once, and read again, also when the block raised. A setting that was not set is deleted again; Android can then write 1.0 into it by itself, which counts as put back when the device said that it deleted the setting.
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
-- When the font size is no longer the one that `set_font_size()` left, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
+- When the font size is no longer the one that `set_font_size()` left, or the setting was deleted, it is left as it is, and `StateFailedError` (`changed_meanwhile`) is raised. A change by somebody else between that read and the change back is overwritten, because Android has no request that does both.
 - When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - When `set_font_size()` itself raised, the block is not entered and nothing is put back.
 - The list of languages that Android saved in `system_locales` stays there.
 
 ### Errors of set_font_size()
 
-`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-font-size), and one more at the end of a `with` block: `changed_meanwhile`, with `before` (before the block) and `after` (now). There, `before` is always the font size before the block. When it cannot be read there before the change back, the message goes on with `; the font size was not put back`, and `details` also hold `before`.
+`StateFailedError` (code `state_failed`, exit code 18) has the reasons and details of [the command](commands.md#errors-of-font-size), and one more at the end of a `with` block: `changed_meanwhile`, with `before` and `before_settings` (before the block) and `after` and `after_settings` (now). There, `before` is always the font size before the block. When it cannot be read there before the change back, the message goes on with `; the font size was not put back`, and `details` also hold `before` and `before_settings`.
 
 `AdbError`, `AdbServerUnavailableError`, `DeviceNotFoundError`, `DeviceOfflineError` and `DeviceUnauthorizedError` are raised as by [`set_rotation()`](#errors-of-set_rotation). When one came while or after a change was sent, the message says that the font size may have changed, or may or may not have been put back, and `details` hold `may_have_changed` `True`.
 

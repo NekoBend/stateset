@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import shlex
+import struct
 import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -26,9 +27,10 @@ from stateset import (
     StateFailedError,
     cli,
 )
+from stateset.fontsize import _as_kept
 from tests.adbwire.fake_adb_server import Reset
 from tests.fake_device import El, Screen, assert_no_resend_after_drop
-from tests.font_size_device import READ, FontSizeAndroid
+from tests.font_size_device import READ, FontSizeAndroid, as_android_writes
 from tests.pin_requests import violations
 
 if TYPE_CHECKING:
@@ -148,21 +150,41 @@ def test_the_size_that_is_there_sends_no_change(fake_adb, waits, old, size):
     assert waits == []
 
 
-@pytest.mark.parametrize("size", [1.123456789, 1 / 3, 0.1 + 0.2, 4.999999999999])
+@pytest.mark.parametrize(
+    "size", [1.123456789, 1 / 3, 0.1 + 0.2, 4.999999999999, 1 + 1 / 45, 10 / 39]
+)
 def test_a_size_with_many_digits_is_kept_as_android_rounds_it(fake_adb, waits, size):
     android = make(fake_adb)
     waits.during = android.settle
     with connect(fake_adb).set_font_size(size) as change:
-        assert change.after == size
+        assert struct.pack("f", change.after) == struct.pack("f", size)
+        assert android.font == str(change.after)
+        assert len(android.font) <= 10
     assert android.font == "1.0"
+
+
+def test_every_size_that_is_written_is_the_same_32_bit_float() -> None:
+    for number in range(400):
+        size = min(0.25 + number * 4.75 / 399 + 1e-9, 5.0)
+        kept = _as_kept(size)
+        assert struct.pack("f", kept) == struct.pack("f", size)
+        assert str(kept) == as_android_writes(str(size))
+
+
+@pytest.mark.parametrize("size", [1.0000001, 0.9999999])
+def test_the_next_32_bit_float_is_another_size(fake_adb, size):
+    make(fake_adb, str(size))
+    assert connect(fake_adb).set_font_size(1.0).changed
 
 
 def test_the_wait_is_between_the_change_and_the_read(fake_adb, waits):
     make(fake_adb)
     seen: list[list[str]] = []
     waits.during = lambda: seen.append(sent(fake_adb))
-    connect(fake_adb).set_font_size(1.3)
-    assert seen == [[READ, put("1.3")]]
+    with connect(fake_adb).set_font_size(1.3):
+        pass
+    change = [READ, put("1.3")]
+    assert seen == [change, [*change, READ, READ, put("1.0")]]
 
 
 @pytest.mark.parametrize(
@@ -251,7 +273,9 @@ def test_another_size_after_the_change_is_not_changed(fake_adb, now):
         "state": "font-size",
         "reason": "not_changed",
         "before": 1.0,
+        "before_settings": {"font_scale": 1.0},
         "after": float(now),
+        "after_settings": {"font_scale": float(now)},
     }
     assert sent(fake_adb) == [READ, put("1.3"), READ]
 
@@ -343,9 +367,71 @@ def test_with_leaves_a_size_that_was_changed_meanwhile(fake_adb):
         "state": "font-size",
         "reason": "changed_meanwhile",
         "before": 1.0,
+        "before_settings": {"font_scale": 1.0},
         "after": 2.0,
+        "after_settings": {"font_scale": 2.0},
     }
     assert sent(fake_adb) == [READ, put("1.3"), READ, READ]
+
+
+def test_with_leaves_a_setting_that_was_deleted_meanwhile(fake_adb):
+    android = make(fake_adb, "1.3")
+    with (
+        pytest.raises(StateFailedError) as info,
+        connect(fake_adb).set_font_size(1.0),
+    ):
+        android.font = None
+    assert info.value.message == (
+        "the font size was changed meanwhile and is left as it is: now 1.0 (not"
+        " set), at first it was 1.3"
+    )
+    assert info.value.details["reason"] == "changed_meanwhile"
+    assert info.value.details["after_settings"] == {"font_scale": None}
+    assert android.font is None
+
+
+def test_a_setting_that_is_gone_after_the_change_is_not_changed(fake_adb):
+    android = make(fake_adb, "1.3")
+    android.read_replies[2] = b"null\nuiprobe-exit:0\n"
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_font_size(1.0)
+    assert info.value.details["reason"] == "not_changed"
+
+
+@pytest.mark.parametrize(
+    ("answer", "back"),
+    [
+        (b"Deleted 1 rows\nuiprobe-exit:0\n", True),
+        (b"Deleted 0 rows\nuiprobe-exit:0\n", False),
+        (b"uiprobe-exit:0\n", False),
+        (b"Deleted 1 rows\nuiprobe-exit:1\n", False),
+    ],
+)
+def test_a_1_after_a_deletion_needs_the_word_of_the_device(
+    fake_adb, waits, answer, back
+):
+    android = make(fake_adb, None)
+    change = connect(fake_adb).set_font_size(1.3)
+    android.write_reply = answer
+    waits.during = android.settle
+    if back:
+        with change:
+            pass
+        return
+    with pytest.raises(StateFailedError) as info, change:
+        pass
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["before_settings"] == {"font_scale": None}
+
+
+def test_errors_name_a_size_that_was_not_the_normal_one(fake_adb):
+    android = make(fake_adb, "1.15")
+    android.drop_write = True
+    with pytest.raises(AdbError) as info:
+        connect(fake_adb).set_font_size(1.3)
+    assert info.value.message.endswith("at first it was 1.15")
+    assert info.value.details["before"] == 1.15
+    assert info.value.details["before_settings"] == {"font_scale": 1.15}
 
 
 PUTTING_BACK = {
@@ -426,6 +512,38 @@ def test_a_pinned_device_is_proven_again_after_an_unclear_change(
     assert violations(fake_adb.requests, TRANSPORT) == []
 
 
+@pytest.mark.parametrize("other_device", [False, True], ids=["same", "other"])
+@pytest.mark.parametrize("answer", [b"", b"uiprobe-exit:0", b"uiprobe-exit:1\n"])
+@pytest.mark.parametrize("old", ["1.0", None], ids=["put", "delete"])
+def test_a_pinned_device_is_proven_again_after_an_unclear_putting_back(
+    fake_adb, old, answer, other_device
+):
+    android = make(fake_adb, old)
+    device = connect(fake_adb)
+    device.pin_transport()
+    change = device.set_font_size(1.3)
+    android.write_reply = answer
+
+    def swap(kind: str) -> None:
+        if kind == "write" and other_device:
+            android.boot_id = "00000000-0000-0000-0000-000000000000"
+
+    android.after_request = swap
+    back = DELETE if old is None else put("1.0")
+    expected = [IDENTITY_COMMAND, READ, put("1.3"), READ, READ, back, IDENTITY_COMMAND]
+    if other_device:
+        with pytest.raises(DeviceNotFoundError) as info, change:
+            pass
+        assert info.value.details["may_have_changed"] is True
+        assert "may or may not have been put back" in info.value.message
+    else:
+        with change:
+            pass
+        expected.append(READ)
+    assert sent(fake_adb) == expected
+    assert violations(fake_adb.requests, TRANSPORT) == []
+
+
 # --- the command line ---
 
 
@@ -468,17 +586,35 @@ def test_cli_json(capsys, fake_adb):
 
 @pytest.mark.parametrize(
     "text",
-    ["0.24", "5.1", "9", "0", "-1", "1e0", "nan", "1,3", "large", "", "+1", "1."],
+    [
+        *("0.24", "5.1", "9", "0", "-1", "1e0", "nan", "1,3", "large", "", "+1", "1."),
+        *("0.24999999999999999", "5.0000000000000001", "1." + "0" * 31, "\uff11"),
+    ],
 )
 def test_cli_a_wrong_value_contacts_nothing(capsys, fake_adb, text):
     make(fake_adb)
     code, out, err = invoke(capsys, fake_adb, "font-size", text)
     assert (code, out) == (2, "")
     assert err == (
-        "stateset: error: SIZE needs a plain decimal number from 0.25 to 5.0, not"
-        f" {text!r}\n"
+        "stateset: error: SIZE needs a plain decimal number from 0.25 to 5.0 (at"
+        f" most 32 characters), not {text!r}\n"
     )
     assert fake_adb.requests == []
+
+
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [
+        ("0001.25", "1.25"),
+        ("1." + "3" + "0" * 29, "1.3"),
+        ("0.250", "0.25"),
+        ("5", "5.0"),
+    ],
+)
+def test_cli_a_number_may_have_zeros_around_it(capsys, fake_adb, text, written):
+    make(fake_adb)
+    assert invoke(capsys, fake_adb, "font-size", text)[0] == 0
+    assert sent(fake_adb)[1] == put(written)
 
 
 def test_cli_a_failure_exits_with_18(capsys, fake_adb):
@@ -493,4 +629,4 @@ def test_cli_the_help_names_the_range(capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "200")
     assert cli.run(["font-size", "--help"]) == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert "a plain decimal number from 0.25 to 5.0; 1.0 is the normal size" in out
+    assert "a plain decimal number from 0.25 to 5.0, at most 32 characters" in out

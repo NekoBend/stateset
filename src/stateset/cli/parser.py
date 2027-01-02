@@ -79,8 +79,8 @@ def _add_font_size_parser(add_parser: Callable[..., _Parser]) -> None:
         metavar="SIZE",
         type=_font_size,
         help=(
-            f"a plain decimal number from {MIN_FONT_SIZE} to {MAX_FONT_SIZE};"
-            " 1.0 is the normal size"
+            f"a plain decimal number from {MIN_FONT_SIZE} to {MAX_FONT_SIZE}, at"
+            " most 32 characters; 1.0 is the normal size"
         ),
     )
 
@@ -92,7 +92,7 @@ def _font_size(text: str) -> float:
         shown = repr(text[:40]) + ("..." if len(text) > 40 else "")
         msg = (
             f"SIZE needs a plain decimal number from {MIN_FONT_SIZE} to"
-            f" {MAX_FONT_SIZE}, not {shown}"
+            f" {MAX_FONT_SIZE} (at most 32 characters), not {shown}"
         )
         raise _UsageError(msg)
     return size

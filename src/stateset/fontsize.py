@@ -13,8 +13,9 @@ import re
 from typing import Final, NamedTuple
 
 from adbwire.errors import AdbwireError
-from adbwire.failure import _EXIT_SUFFIX, _escaped
+from adbwire.failure import _EXIT_SUFFIX, _escaped, _lines
 from stateset.change import (
+    _DONE,
     _ChangeMixin,
     _may_have_changed,
     _not_put_back,
@@ -54,40 +55,83 @@ _UNSET: Final = "null"
 _DEFAULT: Final = 1.0
 
 
-# A factor as the setting and the command line have it.
-_NUMBER: Final = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,20})?")
+# What ``settings delete`` prints for a setting that was there (seen at API 24, 36
+# and 37).
+_DELETED: Final = "Deleted 1 rows"
+
+
+# A size as the setting and the command line have it, with at most 32 characters.
+_NUMBER: Final = re.compile(r"(?=.{1,32}\Z)([0-9]+)(?:\.([0-9]+))?")
 
 
 class _Read(NamedTuple):
-    """One read: the factor, and the text of the setting (None: not set)."""
+    """One read: the font size, and the text of the setting (None: not set)."""
 
     size: float
     text: str | None
 
+    def shown(self) -> dict[str, float | None]:
+        """Return the setting by its Android name."""
+        return {_KEY: None if self.text is None else self.size}
 
-def _same(one: float, other: float) -> bool:
-    """Whether the two are the same within the precision of Android's 32-bit float:
-    it can print the factor that was written with another last digit."""
-    return abs(one - other) <= 2e-7 * max(one, other)
+    def described(self) -> str:
+        """The font size, for a message."""
+        return f"{self.size} (not set)" if self.text is None else str(self.size)
+
+
+def _float32(size: float) -> float:
+    """Round a size in the range to a 32-bit float, as Android keeps it."""
+    step = 2.0**-25  # between two such floats from 0.25 to 0.5
+    while size >= step * 2**24:
+        step *= 2
+    return round(size / step) * step
+
+
+def _as_kept(size: float) -> float:
+    """The shortest decimal number that is the same 32-bit float as `size`.
+
+    Two sizes are the same for Android exactly when these are equal.
+    """
+    kept = _float32(size)
+    shorter = (float(f"{kept:.{digits}g}") for digits in range(1, 10))
+    return next((n for n in shorter if _in_range(n) and _float32(n) == kept), kept)
+
+
+def _in_range(size: float) -> bool:
+    return MIN_FONT_SIZE <= size <= MAX_FONT_SIZE
 
 
 def _check_font_size(size: object) -> float:
-    """Return `size` as a float when it is a number in the range."""
+    """Return `size` as Android keeps it when it is a number in the range."""
     if isinstance(size, bool) or not isinstance(size, (int, float)):
         msg = f"size must be an int or a float, not {type(size).__name__}"
         raise TypeError(msg)
-    if not MIN_FONT_SIZE <= size <= MAX_FONT_SIZE:  # also for nan
-        msg = f"size must be from {MIN_FONT_SIZE} to {MAX_FONT_SIZE}"
+    # Through the base type's own method, so that a subclass cannot change the value.
+    try:
+        is_int = isinstance(size, int)
+        value = int.__float__(size) if is_int else float.__float__(size)
+    except OverflowError:
+        value = float("inf")
+    if not _in_range(value):  # also for nan
+        msg = f"size must be from {MIN_FONT_SIZE} to {MAX_FONT_SIZE}, not {value!r}"
         raise ValueError(msg)
-    return float(size)
+    return _as_kept(value)
 
 
 def _parse_font_size(text: str) -> float | None:
-    """Read a plain decimal number in the range; None when it is not one."""
-    if not _NUMBER.fullmatch(text):
+    """Read a plain decimal number; None when it is not one in the range.
+
+    The range is checked on the exact decimal value, so a number just outside of
+    it is refused even when it rounds to its end.
+    """
+    match = _NUMBER.fullmatch(text)
+    if match is None:
         return None
-    size = float(text)
-    return size if MIN_FONT_SIZE <= size <= MAX_FONT_SIZE else None
+    whole, fraction = int(match[1]), (match[2] or "").rstrip("0")
+    too_small = whole == 0 and fraction < "25"
+    if too_small or whole > 5 or (whole == 5 and fraction):
+        return None
+    return _as_kept(float(text))
 
 
 def _parse(reply: str) -> _Read | None:
@@ -107,19 +151,34 @@ def _write(text: str | None) -> str:
     return (_DELETE if text is None else _PUT + text) + _EXIT_SUFFIX
 
 
+def _is_written(now: _Read, wanted: _Read, answer: str) -> bool:
+    """Whether `now` is `wanted` after it was written with this `answer`.
+
+    Android can write 1.0 into a deleted setting by itself. That counts only when
+    the device says that it deleted the setting: otherwise the 1.0 can be one that
+    somebody else wrote.
+    """
+    if wanted.text is not None or now.text is None:
+        return (now.size, now.text is None) == (wanted.size, wanted.text is None)
+    deleted = _succeeded(answer) and _DELETED in _lines(answer)
+    return now.size == _DEFAULT and deleted
+
+
 def _state_failed(
     reason: str,
     message: str,
     *,
-    before: float | None = None,
-    after: float | None = None,
+    before: _Read | None = None,
+    after: _Read | None = None,
     output: str = "",
 ) -> StateFailedError:
     """The failure for `reason`, with what was read; `output` is what the device
     printed, when that was not what it should be."""
     details: dict[str, object] = {"state": "font-size", "reason": reason}
-    found = {"before": before, "after": after}
-    details.update({name: v for name, v in found.items() if v is not None})
+    for name, read in (("before", before), ("after", after)):
+        if read is not None:
+            details[name] = read.size
+            details[f"{name}_settings"] = read.shown()
     shown = _escaped(output.strip())
     if shown:
         details["output"] = shown
@@ -129,7 +188,8 @@ def _state_failed(
 def _first(before: _Read) -> tuple[str, dict[str, object], str]:
     """The state, its details and its words for an error that has others."""
     details: dict[str, object] = {"state": "font-size", "before": before.size}
-    return "the font size", details, str(before.size)
+    details["before_settings"] = before.shown()
+    return "the font size", details, before.described()
 
 
 class FontSizeChange(_StateChange[float]):
@@ -137,7 +197,8 @@ class FontSizeChange(_StateChange[float]):
 
     Attributes:
         before: The font size before; 1.0 when it was not set.
-        after: The font size now: the one asked for.
+        after: The font size now: the one asked for, as Android keeps it (a 32-bit
+            float, here with the fewest digits that name it).
         changed: Whether a change was sent; False when `before` was already the
             font size asked for.
 
@@ -170,8 +231,8 @@ class _FontSizeMixin(_ChangeMixin):
 
         `size` is the factor to the normal size, from `MIN_FONT_SIZE` (0.25) to
         `MAX_FONT_SIZE` (5.0), the range that Android takes; 1.0 is the normal
-        size. Android keeps about seven digits, so two sizes that differ only
-        beyond them count as the same.
+        size. Android keeps it as a 32-bit float, about seven digits: two sizes
+        that are the same one count as the same.
 
         It stays so until somebody changes it. With ``with`` the setting is put
         back at the end (see `FontSizeChange`)::
@@ -214,9 +275,9 @@ class _FontSizeMixin(_ChangeMixin):
         """
         wanted = _check_font_size(size)
         before = self._read_font_size_before()
-        if _same(before.size, wanted):
+        if before.size == wanted:
             return FontSizeChange(before.size, before.size, None)
-        self._change_font_size(before, _Read(wanted, str(round(wanted, 9))))
+        self._change_font_size(before, _Read(wanted, str(wanted)))
 
         def restore() -> None:
             self._restore_font_size(before, wanted)
@@ -259,22 +320,20 @@ class _FontSizeMixin(_ChangeMixin):
         if after is None:
             msg = (
                 f"{name} was sent, but the font size could not be read after it;"
-                f" at first it was {first.size}"
+                f" at first it was {first.described()}"
             )
-            raise _state_failed(
-                "unreadable_after", msg, before=first.size, output=reply
-            )
-        if not _same(after.size, wanted.size):
+            raise _state_failed("unreadable_after", msg, before=first, output=reply)
+        if not _is_written(after, wanted, answer):
             msg = (
                 f"{name} was sent, but the font size is not the one asked for:"
-                f" now {after.size}, at first it was {first.size}"
+                f" now {after.described()}, at first it was {first.described()}"
             )
             raise _state_failed(
                 "not_changed",
                 msg,
-                before=first.size,
-                after=after.size,
-                output="" if _succeeded(answer) else answer,
+                before=first,
+                after=after,
+                output="" if answer.strip() == _DONE else answer,
             )
 
     def _restore_font_size(self, first: _Read, left: float) -> None:
@@ -284,12 +343,10 @@ class _FontSizeMixin(_ChangeMixin):
             now = self._read_font_size_before()
         except AdbwireError as error:
             raise _not_put_back(error, *_first(first)) from error
-        if not _same(now.size, left):
+        if now.text is None or now.size != left:
             msg = (
                 "the font size was changed meanwhile and is left as it is:"
-                f" now {now.size}, at first it was {first.size}"
+                f" now {now.described()}, at first it was {first.described()}"
             )
-            raise _state_failed(
-                "changed_meanwhile", msg, before=first.size, after=now.size
-            )
+            raise _state_failed("changed_meanwhile", msg, before=first, after=now)
         self._change_font_size(first, first, back=True)
