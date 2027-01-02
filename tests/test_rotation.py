@@ -334,7 +334,8 @@ def test_an_ignored_write_is_not_changed(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the settings are not the ones asked for: now "
+        "the change was sent, but the rotation or its settings are not the"
+        " ones asked for: now "
         f"{described('auto', 1, 0)}, {AT_FIRST}"
     )
     assert info.value.details == {
@@ -354,7 +355,8 @@ def test_a_write_of_which_only_the_first_part_worked(fake_adb):
     with pytest.raises(StateFailedError) as info:
         connect(fake_adb).set_rotation("landscape")
     assert info.value.message == (
-        "the change was sent, but the settings are not the ones asked for: now "
+        "the change was sent, but the rotation or its settings are not the"
+        " ones asked for: now "
         f"{described('auto', 1, 1)}, {AT_FIRST}"
     )
     assert info.value.details == {
@@ -664,7 +666,8 @@ NOTES = {
     ),
     "dropped": MAY_BE_BACK,
     "ignored": (
-        "the change back was sent, but the settings are not the ones asked for:"
+        "the change back was sent, but the rotation or its settings are not the"
+        " ones asked for:"
         f" now {described('landscape', 0, 1)}, {AT_FIRST}"
     ),
 }
@@ -839,7 +842,8 @@ def test_a_write_back_of_which_only_the_first_part_ran(fake_adb, fixed, word, re
     ):
         android.first_part_only = True
     assert info.value.message == (
-        "the change back was sent, but the settings are not the ones asked for: now "
+        "the change back was sent, but the rotation or its settings are not the"
+        " ones asked for: now "
         f"{described('auto', 1, number)}, at first it was "
         + described("auto", 1, fixed)
     )
@@ -853,6 +857,26 @@ def test_a_write_back_of_which_only_the_first_part_ran(fake_adb, fixed, word, re
         "output": "uiprobe-exit:1",
     }
     assert sent(fake_adb) == [READ, fixed_command(number), READ, READ, restore, READ]
+
+
+def test_a_display_that_became_wide_is_not_what_was_asked_for(fake_adb):
+    android = make(fake_adb)
+    android.read_replies[2] = reply(auto="0", fixed="1", size="Physical size: 640x320")
+    with pytest.raises(StateFailedError) as info:
+        connect(fake_adb).set_rotation("landscape")
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["after"] == "reverse-portrait"
+
+
+def test_each_deletion_has_to_be_confirmed(fake_adb):
+    android = make(fake_adb, auto=None, fixed=None)
+    change = connect(fake_adb).set_rotation("landscape")
+    android.deleted_reads_zero = True
+    android.write_reply = b"Deleted 1 rows\nuiprobe-exit:0\n"
+    with pytest.raises(StateFailedError) as info, change:
+        pass
+    assert info.value.details["reason"] == "not_changed"
+    assert info.value.details["output"] == "Deleted 1 rows\\nuiprobe-exit:0"
 
 
 @pytest.mark.parametrize(
@@ -1124,8 +1148,7 @@ def test_cli_text(capsys, fake_adb):
 
 def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tmp_path):
     android = make(fake_adb)
-    # A path with a space, which a shell needs quoted. It is never run: the
-    # server is there.
+    # It is never run: the server is there.
     folder = tmp_path / "my tools"
     folder.mkdir()
     windows = sys.platform == "win32"
@@ -1136,12 +1159,11 @@ def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tm
     argv = ("--no-start-server", "--adb", program, "-s", SERIAL)
     code, out, err = invoke(capsys, fake_adb, *argv, "rotation", "landscape")
     assert (code, err) == (0, "")
-    options = ("--adb", f'"{program}"', "--adb-server", fake_adb.address)
-    line = way_back(*options, "--no-start-server")
+    # Without --adb: it chooses no device.
+    line = way_back("--adb-server", fake_adb.address, "--no-start-server")
     assert out == "rotation: auto -> landscape\n" + line
     # The printed command, run as it stands.
-    split = split_windows_command_line if windows else shlex.split
-    words = split(line.removeprefix("to put it back: ").strip())
+    words = shlex.split(line.removeprefix("to put it back: "))
     assert cli.run(words[1:]) == 0
     # auto writes only accelerometer_rotation: the number stays.
     assert (android.auto, android.fixed) == (1, 1)
@@ -1161,10 +1183,10 @@ def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tm
         SERIAL,
         "192.0.2.1:5555",
         "--serial=-x",
-        r"C:\tools\adb.exe",
-        r"C:\Program Files\a&b\adb.exe",
-        "/opt/my tools/adb",
-        "/opt/it's/adb",
+        "adb-R5CX (2)._adb-tls-connect._tcp",
+        "a&b",
+        "tcp:[fe80::1%eth0]:5037",
+        "it's",
     ],
 )
 def test_a_printed_word_is_the_same_in_every_shell(word):
@@ -1175,9 +1197,7 @@ def test_a_printed_word_is_the_same_in_every_shell(word):
     assert not set("&' \\") & set(re.sub(r'"[^"]*"', "", line))
 
 
-@pytest.mark.parametrize(
-    "word", ["/opt/$HOME/adb", "/opt/a`b", '/opt/a"b', "/opt/a!", "/opt/a\\", r"a\\b"]
-)
+@pytest.mark.parametrize("word", ["a$HOME", "a`b", 'a"b', "a!", "a\\"])
 def test_a_printed_word_with_a_sign_of_sh_is_quoted_for_sh(word):
     line = commands._quoted(word)
     assert line.startswith("'")
@@ -1241,7 +1261,7 @@ def test_cli_a_failure_has_the_number_of_state_failed(capsys, fake_adb):
     android.write_ignored = True
     code, out, err = invoke(capsys, fake_adb, "rotation", "landscape")
     assert out == ""
-    assert err.startswith("stateset: error: the change was sent, but the settings")
+    assert err.startswith("stateset: error: the change was sent, but the rotation")
     assert sent(fake_adb) == [READ, fixed_command(1), READ]
     assert EXIT_CODES.get("state_failed") == 18
     assert code == 18

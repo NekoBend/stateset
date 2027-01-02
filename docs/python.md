@@ -214,7 +214,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 - Nothing is read or sent when nothing had been changed (`changed` is `False`).
 - The settings are left as they are when either of them is no longer what `set_rotation()` left. Then `StateFailedError` (`changed_meanwhile`) is raised and no change is sent.
 - The settings are read right before they are written. A change by somebody else between the two is overwritten, because Android has no request that does both.
-- When the block raised, its own error goes on, and an error of the putting back is added to it as a note. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
+- When the block raised, its own error goes on, and an error of the putting back is added to it as a note, when its class takes one. Only a `KeyboardInterrupt`, or another exception that is no `Exception`, during the putting back comes first.
 - When the first of these reads fails, no change is sent, and the message of the error says that the rotation was not put back and what it was.
 - When `set_rotation()` itself raised, the block is not entered and nothing is put back.
 
@@ -226,7 +226,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 | --- | --- | --- |
 | `unreadable_before` | The rotation could not be read before a change. Nothing that changes the device was sent. At the end of a `with` block the message goes on with `; the rotation was not put back`. | `output`; at the end of a `with` block also `before`, `before_settings` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the settings read after it are not those asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change did not report success |
+| `not_changed` | The change was sent, and the rotation or its settings read after it are not those asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change printed more than its exit status 0 |
 | `changed_meanwhile` | End of a `with` block only: the settings are no longer those that were set. Nothing that changes the device was sent. | `before`, `before_settings` (before the block), `after`, `after_settings` (now) |
 
 The values of these details are described in [Errors of rotation](commands.md#errors-of-rotation). At the end of a `with` block, `before` is always the rotation before the block: the one to be put back.

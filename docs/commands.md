@@ -89,7 +89,7 @@ $ stateset -s emulator-5554 rotation auto
 rotation: auto (no change)
 ```
 
-The rotation stays until somebody changes it. After a change, the text output names the command that puts it back, with the serial of the device and the `--adb`, `--adb-server` and `--no-start-server` that you gave. An environment variable that names the server is not repeated.
+The rotation stays until somebody changes it. After a change, the text output names the command that puts it back, with the serial of the device and the `--adb-server` and `--no-start-server` that you gave. `--adb` and an environment variable that names the server are not repeated.
 
 With `--json` the result is `{"schema": "uiprobe.action/1", "action": "rotation", "before": "auto", "after": "landscape", "changed": true, "device": {"serial": "emulator-5554"}}`. `before` and `after` are values of the table above. `changed` is `false` when the device already had the rotation asked for.
 
@@ -131,7 +131,7 @@ It exits with 18 (`state_failed`, `details.state` `rotation`) in these cases:
 | --- | --- | --- |
 | `unreadable_before` | The rotation could not be read. Nothing that changes the device was sent. | `output` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the settings read after it are not the ones asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change did not report success |
+| `not_changed` | The change was sent, and the rotation or its settings read after it are not the ones asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change printed more than its exit status 0 |
 
 - `before` and `after` are one of `portrait`, `landscape`, `reverse-portrait`, `reverse-landscape` and `auto`.
 - `before_settings` and `after_settings` hold `accelerometer_rotation` and `user_rotation` as numbers, `null` when not set.

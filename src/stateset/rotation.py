@@ -264,8 +264,9 @@ class RotationChange:
     between the two is overwritten, as Android has no request that does both.
 
     When the block raised, its own error goes on, and an error of the putting
-    back is added to it as a note. Only a `KeyboardInterrupt` (or another
-    exception that is no `Exception`) during the putting back comes first.
+    back is added to it as a note, when its class takes one. Only a
+    `KeyboardInterrupt` (or another exception that is no `Exception`) during the
+    putting back comes first.
     """
 
     def __init__(
@@ -344,8 +345,8 @@ class _RotationMixin(_StateSetState):
             ValueError: `rotation` is not one of `ROTATIONS`.
             StateFailedError: The rotation could not be read before
                 (``unreadable_before``, nothing sent) or after the change
-                (``unreadable_after``), or the settings are not the ones asked for
-                after it (``not_changed``).
+                (``unreadable_after``), or it or its settings are not the
+                ones asked for after it (``not_changed``).
             AdbError: The adb protocol or a command failed. When it came
                 while or after the change was sent, the message says that the
                 rotation may have changed, and ``details`` hold
@@ -444,10 +445,11 @@ class _RotationMixin(_StateSetState):
             raise _state_failed("unreadable_after", msg, before=before, output=reply)
         if not is_right(after, answer):
             msg = (
-                f"{name} was sent, but the settings are not the ones asked for:"
+                f"{name} was sent, but the rotation or its settings are not the"
+                " ones asked for:"
                 f" now {_described(after)}, at first it was {_described(before)}"
             )
-            output = "" if _succeeded(answer) else answer
+            output = "" if answer.strip() == _DONE else answer
             raise _state_failed(
                 "not_changed", msg, before=before, after=after, output=output
             )

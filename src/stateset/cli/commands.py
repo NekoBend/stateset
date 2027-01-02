@@ -26,7 +26,7 @@ _PLAIN_WORD = re.compile(r"[A-Za-z0-9_.:=/-]+")
 
 
 # What one of these shells does not take as it is between double quotes.
-_NOT_IN_QUOTES = re.compile(r'["$`!%\n]|\\\\')
+_NOT_IN_QUOTES = re.compile(r'["$`!\\\n]')
 
 
 _TIMEOUT_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
@@ -88,23 +88,22 @@ def _option(name: str, long: str, value: str) -> list[str]:
 def _quoted(word: str) -> str:
     """Return `word` as one word of a command line.
 
-    Double quotes are read alike by sh, cmd and PowerShell, unless the word holds
-    one of the characters of `_NOT_IN_QUOTES` or ends with a backslash; such a word
-    is quoted for sh.
+    Double quotes are read alike by sh, cmd and PowerShell, for a serial with a
+    space for example. A word with one of the characters of `_NOT_IN_QUOTES`, which
+    no serial or address is known to have, is quoted for sh.
     """
     if _PLAIN_WORD.fullmatch(word):
         return word
-    if _NOT_IN_QUOTES.search(word) or word.endswith("\\"):
+    if _NOT_IN_QUOTES.search(word):
         return shlex.quote(word)
     return f'"{word}"'
 
 
 def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -> str:
     """The command that sets `rotation` on the same device, through the same
-    server: without these options it could mean another one."""
+    server: without these options it could mean another one. ``--adb`` is left
+    out: it chooses no device, and a path cannot be quoted alike for each shell."""
     words = ["stateset", *_option("-s", "--serial", device.serial)]
-    if args.adb is not None:
-        words += _option("--adb", "--adb", args.adb)
     if args.adb_server is not None:
         words += _option("--adb-server", "--adb-server", args.adb_server)
     if not args.start_server:
