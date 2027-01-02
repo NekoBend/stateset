@@ -206,7 +206,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 1. It reads `accelerometer_rotation`, `user_rotation` and `wm size` in one request. When one of them cannot be read, nothing that changes the device is sent.
 2. When the rotation is already the one asked for, nothing more is sent.
 3. It sends the change in one request, once, never resent: the number in `user_rotation`, then 0 in `accelerometer_rotation`; for `auto` only 1 in `accelerometer_rotation`.
-4. It reads again. The rotation read must be the one asked for.
+4. It reads again. The rotation read must be the one asked for, and for a fixed rotation both settings must be the ones written.
 
 ### The end of a with block
 
@@ -226,7 +226,7 @@ The exact commands and the numbers are listed in [What rotation reads and sends]
 | --- | --- | --- |
 | `unreadable_before` | The rotation could not be read before a change. Nothing that changes the device was sent. At the end of a `with` block the message goes on with `; the rotation was not put back`. | `output`; at the end of a `with` block also `before`, `before_settings` |
 | `unreadable_after` | The change was sent, and the rotation could not be read after it. The device may have changed. | `before`, `before_settings`, `output` |
-| `not_changed` | The change was sent, and the rotation or its settings read after it are not those asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` when the change printed more than its exit status 0 |
+| `not_changed` | The change was sent, and the rotation or its settings read after it are not those asked for. A part of it may have changed. | `before`, `before_settings`, `after`, `after_settings`; `output` unless the change printed nothing or only `uiprobe-exit:0` |
 | `changed_meanwhile` | End of a `with` block only: the settings are no longer those that were set. Nothing that changes the device was sent. | `before`, `before_settings` (before the block), `after`, `after_settings` (now) |
 
 The values of these details are described in [Errors of rotation](commands.md#errors-of-rotation). At the end of a `with` block, `before` is always the rotation before the block: the one to be put back.

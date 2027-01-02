@@ -1189,7 +1189,7 @@ def test_cli_the_way_back_names_the_options_given_and_works(capsys, fake_adb, tm
         "it's",
     ],
 )
-def test_a_printed_word_is_the_same_in_every_shell(word):
+def test_a_printed_word_splits_alike_for_sh_and_windows(word):
     line = commands._quoted(word)
     assert shlex.split(line) == [word]
     assert split_windows_command_line(line) == [word]
@@ -1216,6 +1216,20 @@ def test_cli_the_way_back_of_a_serial_that_starts_with_a_hyphen(capsys, fake_adb
     line = out.splitlines()[1].removeprefix("to put it back: ")
     assert line.startswith(f"stateset --serial={serial} --adb-server ")
     assert cli.run(shlex.split(line)[1:]) == 0
+
+
+def test_cli_the_way_back_names_a_server_from_the_environment(
+    capsys, fake_adb, monkeypatch
+):
+    android = make(fake_adb)
+    with monkeypatch.context() as patch:
+        patch.setenv("ANDROID_ADB_SERVER_PORT", str(fake_adb.port))
+        assert cli.run(["--no-start-server", "rotation", "landscape"]) == 0
+    line = capsys.readouterr().out.splitlines()[1].removeprefix("to put it back: ")
+    assert f" --adb-server tcp:127.0.0.1:{fake_adb.port} " in line
+    # Without the variable, the printed command still means the same server.
+    assert cli.run(shlex.split(line)[1:]) == 0
+    assert android.auto == 1
 
 
 def test_cli_the_way_back_without_options_names_the_device(
@@ -1275,3 +1289,6 @@ def test_cli_the_help_names_every_value(capsys, monkeypatch):
     assert out.startswith("usage: stateset rotation ")
     words = set(re.findall(r"[a-z-]+", out))
     assert set(ROTATIONS) <= words
+    text = " ".join(out.split())
+    assert "the settings or the size cannot be read before the change" in text
+    assert "the rotation or its settings are not the ones asked for after it" in text

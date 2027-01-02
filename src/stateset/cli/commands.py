@@ -79,12 +79,6 @@ def _cmd_launch(args: argparse.Namespace) -> int:
     return 0
 
 
-def _option(name: str, long: str, value: str) -> list[str]:
-    """The words that give an option its `value`; one that starts with a hyphen
-    has to stand in one word with the `long` name."""
-    return [f"{long}={value}"] if value.startswith("-") else [name, value]
-
-
 def _quoted(word: str) -> str:
     """Return `word` as one word of a command line.
 
@@ -103,9 +97,14 @@ def _rotation_command(args: argparse.Namespace, device: Device, rotation: str) -
     """The command that sets `rotation` on the same device, through the same
     server: without these options it could mean another one. ``--adb`` is left
     out: it chooses no device, and a path cannot be quoted alike for each shell."""
-    words = ["stateset", *_option("-s", "--serial", device.serial)]
-    if args.adb_server is not None:
-        words += _option("--adb-server", "--adb-server", args.adb_server)
+    serial = device.serial
+    # A serial that starts with a hyphen has to stand in one word with the option.
+    chosen = [f"--serial={serial}"] if serial.startswith("-") else ["-s", serial]
+    words = ["stateset", *chosen]
+    # Where the option or a variable led; `Device` has no public name for it.
+    address = device._client.address  # noqa: SLF001
+    if not address.is_default:
+        words += ["--adb-server", str(address)]
     if not args.start_server:
         words.append("--no-start-server")
     return " ".join(_quoted(word) for word in [*words, "rotation", rotation])
